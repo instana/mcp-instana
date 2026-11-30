@@ -109,7 +109,7 @@ logger = logging.getLogger(__name__)
 # Validation hint constants
 _TS_HINT_MS = "Unix timestamp in milliseconds (e.g., 1748786400000)"
 _TIME_FORMAT_HINT = (
-    "Unix ms (1748786400000), relative ('in 2 hours', '30 minutes from now', 'in 2 weeks'), "
+    "relative ('in 2 hours', '30 minutes from now', 'in 2 weeks'), "
     "ISO with zone ('2026-06-10T10:00:00Z', '2026-06-10T10:00:00+05:30'), or "
     "'2026-06-10 10:00:00|Asia/Kolkata'"
 )
@@ -516,6 +516,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
                 try:
                     converted_values.append(int(param_value))
                 except ValueError:
+                    expected = description + (f" (e.g., {example})" if example else "")
                     if param_name in ("start_time", "end_time"):
                         parsed, parse_error = self._parse_time_string(param_value)
                         if parsed is not None:
@@ -528,12 +529,12 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
                                 {
                                     "field": param_name,
                                     "issue": parse_error,
-                                    "expected": _TIME_FORMAT_HINT,
+                                    # Keep the original "expected" text as a prefix for existing callers.
+                                    "expected": f"{expected}; or {_TIME_FORMAT_HINT}",
                                 }
                             ],
                             "message": f"Parameter '{param_name}' could not be parsed: {parse_error}",
                         }
-                    expected = description + (f" (e.g., {example})" if example else "")
                     return {
                         "elicitation_needed": True,
                         "reason": "invalid_param_type",
