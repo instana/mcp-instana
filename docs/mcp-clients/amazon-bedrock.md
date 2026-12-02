@@ -8,12 +8,9 @@ The IBM Instana Observability MCP Server enables **Amazon Bedrock** foundation m
 
 ```mermaid
 graph LR
-    subgraph "Amazon Web Services (AWS)"
+    subgraph "Customer AWS Account"
         BA[Amazon Bedrock Agent]
         ACR[Bedrock AgentCore Runtime]
-    end
-
-    subgraph "Customer Environment"
         MCP[IBM Instana MCP Server<br/>Port 8000 / Streamable HTTP]
     end
 
@@ -54,11 +51,11 @@ Before getting started, ensure you have:
 
 ## Connecting to Amazon Bedrock Agents
 
-1. Open the **Amazon Bedrock Console** $\rightarrow$ **Agents** $\rightarrow$ Click **Create Agent** (or select an existing agent).
+1. Open the **Amazon Bedrock Console** → **Agents** → Click **Create Agent** (or select an existing agent).
 2. Choose your base foundation model (e.g., Anthropic Claude 3.5 Sonnet).
 3. In the **Action Groups** section, click **Add Action Group**.
 4. Set **Action Group Type** to **Model Context Protocol (MCP)**.
-5. Provide your **Bedrock AgentCore Runtime ARN** (from Method 1).
+5. Provide your **Bedrock AgentCore Runtime ARN** (from step 5 of [Deployment via AWS Marketplace](#deployment-via-aws-marketplace) above).
 6. Amazon Bedrock will automatically discover all 12 unified smart router tools:
 
 | Tool Name | Scope & Purpose |

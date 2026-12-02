@@ -626,6 +626,8 @@ docker build -t mcp-instana:latest .
 
 The above command would build the image using the instructions in the `Dockerfile`. The default port is `8000` and transport mode is `streamable-http`
 
+> **Note:** The Docker image defaults to port `8000` (the port Amazon Bedrock AgentCore expects), while running the server directly (e.g. `uv run src/core/server.py` or `mcp-instana`) defaults to `8080`. The client configuration examples elsewhere in this README use `8080`; if you run the Docker image, use the host port you mapped (e.g. `8000`).
+
 ```bash
 # Run the container (credentials are supplied via HTTP headers at request time)
 docker run -p 8000:8000 mcp-instana

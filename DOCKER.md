@@ -57,7 +57,7 @@ docker run --rm -e PORT=9090 -p 9090:9090 mcp-instana
 
 | Variable / flag | Default | Notes |
 | --- | --- | --- |
-| `PORT` | `8000` | Align host port mapping when overriding. |
+| `PORT` | `8000` | Align host port mapping when overriding. The health check follows `PORT`. Note: running the server outside Docker defaults to `8080`; the image uses `8000` for Amazon Bedrock AgentCore compatibility. |
 | `PYTHONUNBUFFERED` | `1` | Keeps logs unbuffered. Usually leave as-is. |
 | `PYTHONPATH` | `/app` | Ensures `src/` is importable. |
 | `--transport` (CMD arg) | `streamable-http` | Change via `docker run ... mcp-instana --transport <mode>`. |
