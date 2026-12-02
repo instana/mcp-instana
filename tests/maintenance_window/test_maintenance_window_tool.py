@@ -2857,5 +2857,74 @@ class TestMaintenanceWindowMCPTools(unittest.TestCase):
         self.assertIn("Invalid operation", (result.get("error") or result.get("message", "")))
 
 
+class TestTimeStringParsing(unittest.TestCase):
+    """Tests for relative/ISO/timezone parsing of start_time and end_time."""
+
+    NOW = 1_800_000_000_000
+
+    def setUp(self):
+        self.tool = MaintenanceWindowMCPTools(
+            read_token="test_token",
+            base_url="https://test.instana.com"
+        )
+        patcher = patch(
+            "src.maintenance_window.maintenance_window_tool.get_current_timestamp",
+            return_value={"timestamp": self.NOW},
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_relative_times(self):
+        cases = [
+            ("in 2 hours", 2 * 3_600_000),
+            ("30 minutes from now", 30 * 60_000),
+            ("in 1 day", 86_400_000),
+            ("in 2 weeks", 14 * 86_400_000),
+            ("  IN 5 MIN ", 5 * 60_000),
+        ]
+        for text, delta_ms in cases:
+            with self.subTest(text=text):
+                self.assertEqual(self.tool._parse_time_string(text), (self.NOW + delta_ms, None))
+
+    def test_explicit_utc_variants_agree(self):
+        for text in ("2026-06-10T10:00:00Z", "2026-06-10T10:00:00.000Z",
+                     "2026-06-10T10:00:00+00:00", "2026-06-10 10:00:00|UTC"):
+            with self.subTest(text=text):
+                self.assertEqual(self.tool._parse_time_string(text), (1781085600000, None))
+
+    def test_offset_and_named_timezone_agree(self):
+        a = self.tool._parse_time_string("2026-06-10T10:00:00+05:30")
+        b = self.tool._parse_time_string("2026-06-10 10:00:00|Asia/Kolkata")
+        self.assertEqual(a, (1781065800000, None))
+        self.assertEqual(a, b)
+
+    def test_rejected_inputs(self):
+        for text in ("2026-06-10 10:00:00", "10 March 2026, 2:00 PM",  # no timezone
+                     "2 hours",                                          # bare relative
+                     "in 5000 days", "in 99999999999999999999 days",     # out of range
+                     "now", "tomorrow", "garbage", ""):
+            with self.subTest(text=text):
+                ts, err = self.tool._parse_time_string(text)
+                self.assertIsNone(ts)
+                self.assertTrue(err)
+
+    def test_convert_surfaces_parser_reason(self):
+        res = self.tool._convert_string_parameters("2026-06-10 10:00:00", None, None, None, None)
+        self.assertTrue(res["elicitation_needed"])
+        self.assertIn("timezone", res["api_error"][0]["issue"])
+
+    def test_convert_accepts_relative_start_and_end(self):
+        res = self.tool._convert_string_parameters("in 1 hour", "in 3 hours", "60", None, None)
+        self.assertEqual(res["values"], (self.NOW + 3_600_000, self.NOW + 3 * 3_600_000, 60, None, None))
+
+    def test_numeric_string_timestamp_unchanged(self):
+        res = self.tool._convert_string_parameters("1748786400000", None, None, None, None)
+        self.assertEqual(res["values"][0], 1748786400000)
+
+    def test_non_time_params_keep_integer_error(self):
+        res = self.tool._convert_string_parameters(None, None, "abc", None, None)
+        self.assertIn("cannot be converted to an integer", res["api_error"][0]["issue"])
+
+
 if __name__ == '__main__':
     unittest.main()

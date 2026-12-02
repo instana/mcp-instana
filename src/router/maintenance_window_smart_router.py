@@ -154,8 +154,10 @@ Args:
     imap_code: Single IMAP code (e.g., "EAL-012512")
     imap_codes: Comma-separated or JSON array of IMAP codes
     window_id: Maintenance window ID (for modify/close)
-    start_time: Start time (Unix timestamp ms or ISO string)
-    end_time: End time (Unix timestamp ms or ISO string)
+    start_time: Start time. Unix ms ("1748786400000"), relative to now ("in 2 hours", "30 minutes from now", "in 2 weeks"),
+        ISO with explicit zone ("2026-06-10T10:00:00Z", "2026-06-10T10:00:00+05:30"), or "2026-06-10 10:00:00|Asia/Kolkata".
+        Times without a timezone are rejected. "now" and "tomorrow" are not supported.
+    end_time: End time, same formats as start_time. Relative values are relative to now, not to start_time.
     duration_minutes: Duration in minutes (e.g., "120")
     duration_hours: Duration in hours (e.g., "2")
     duration_days: Duration in days (e.g., "1")
@@ -168,7 +170,7 @@ Args:
     use_tag_filter_expression: "true" or "false"
     tag_name: Tag name for filter expression
     rrule: Recurrence rule (RFC 5545)
-    until_date: End date for recurring windows (ISO string)
+    until_date: End date for recurring windows (ISO string only, e.g. "2026-06-17T23:59:59Z"; separate from start_time parsing)
     ctx: MCP context (internal)
 
 Returns:

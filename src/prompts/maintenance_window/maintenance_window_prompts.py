@@ -6,8 +6,12 @@ requests to the maintenance window management tool parameters.
 
 TIME FORMAT INSTRUCTIONS:
     - start_time and end_time accept Unix timestamps in milliseconds (e.g., "1748786400000")
-    - Also accept ISO 8601 datetime strings (e.g., "2026-06-10T10:00:00Z")
-    - Natural language times like "in 2 hours" or "tomorrow at 10am" should be converted to timestamps
+    - Relative to now: "in 2 hours", "30 minutes from now", "in 2 weeks" (the "in" or "from now" is required;
+      relative end_time is relative to now, not to start_time)
+    - ISO 8601 with an explicit zone: "2026-06-10T10:00:00Z", "2026-06-10T10:00:00+05:30"
+    - Local time with a zone: "2026-06-10 10:00:00|Asia/Kolkata"
+    - Times without a timezone are rejected; "now" and "tomorrow at 10am" are NOT supported
+      (ask the user for the date/time and timezone, or convert to one of the formats above)
     - Use src.core.timestamp_utils for timestamp conversions
 
 DURATION FORMAT INSTRUCTIONS:
@@ -51,7 +55,8 @@ class MaintenanceWindowPrompts:
         - "Open a maintenance window for the next 2 hours"
         - "Schedule downtime for application EAL-012471"
 
-        The start_time can be in natural language like "in 2 hours" or "tomorrow at 10am".
+        The start_time can be relative ("in 2 hours"), ISO with a zone ("2026-06-10T10:00:00Z"),
+        or "2026-06-10 10:00:00|Asia/Kolkata". Pass relative phrases through as-is.
         """
         return f"""
 Create a maintenance window:

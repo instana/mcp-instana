@@ -95,7 +95,7 @@ from typing import Any, Dict, List, Optional
 from instana_client.api.maintenance_configuration_api import MaintenanceConfigurationApi
 from instana_client.models.maintenance_config_v2 import MaintenanceConfigV2
 
-from src.core.timestamp_utils import get_current_timestamp
+from src.core.timestamp_utils import convert_datetime_param, get_current_timestamp
 from src.core.utils import (
     BaseInstanaClient,
     call_sdk_fn,
@@ -109,6 +109,16 @@ logger = logging.getLogger(__name__)
 
 # Validation hint constants
 _TS_HINT_MS = "Unix timestamp in milliseconds (e.g., 1748786400000)"
+_TIME_FORMAT_HINT = (
+    "relative ('in 2 hours', '30 minutes from now', 'in 2 weeks'), "
+    "ISO with zone ('2026-06-10T10:00:00Z', '2026-06-10T10:00:00+05:30'), or "
+    "'2026-06-10 10:00:00|Asia/Kolkata'"
+)
+_RELATIVE_TIME_RE = re.compile(
+    r"^\s*(in\s+)?(\d{1,6})\s*(minutes?|mins?|hours?|hrs?|days?|weeks?)(\s+from\s+now)?\s*$",
+    re.IGNORECASE,
+)
+_MAX_RELATIVE_DAYS = 3650
 
 
 class MaintenanceWindowMCPTools(BaseInstanaClient):
@@ -230,8 +240,8 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
                 - imap_code: Single IMAP code (e.g., EAL-012512, ORZ-000012)
                 - imap_codes: Multiple IMAP codes for bulk operations
                 - window_id: Existing maintenance window ID (for modify/close operations)
-                - start_time: Start time in Unix timestamp milliseconds
-                - end_time: End time in Unix timestamp milliseconds
+                - start_time: Start time (Unix ms, "in 2 hours", ISO with zone, or "YYYY-MM-DD HH:MM:SS|TZ")
+                - end_time: End time (same formats as start_time; relative values are relative to now)
                 - duration_minutes: Duration in minutes
                 - duration_hours: Duration in hours
                 - duration_days: Duration in days
@@ -443,6 +453,52 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             logger.info(f"RRULE parameter: {rrule}")
             logger.info(f"Until Date parameter: {until_date}")
 
+    def _parse_time_string(self, value: str) -> tuple[Optional[int], Optional[str]]:
+        """Convert a non-numeric time string to Unix ms.
+
+        Returns (timestamp_ms, None) on success or (None, reason) on failure.
+        Absolute times must carry an explicit timezone, so a window shifted by
+        hours is never created silently. Relative times (e.g. "in 2 hours") are
+        always relative to the current time, including for end_time.
+        """
+        text = value.strip()
+
+        match = _RELATIVE_TIME_RE.match(text)
+        if match:
+            if not (match.group(1) or match.group(4)):
+                return None, "Relative times need 'in' or 'from now', e.g. 'in 2 hours'"
+            amount, unit = int(match.group(2)), match.group(3).lower()
+            if unit.startswith("min"):
+                delta = timedelta(minutes=amount)
+            elif unit.startswith(("hour", "hr")):
+                delta = timedelta(hours=amount)
+            elif unit.startswith("week"):
+                delta = timedelta(weeks=amount)
+            else:
+                delta = timedelta(days=amount)
+            if delta > timedelta(days=_MAX_RELATIVE_DAYS):
+                return None, f"Relative time must be <= {_MAX_RELATIVE_DAYS} days"
+            now_ms = get_current_timestamp(timezone="UTC", output_unit="milliseconds")["timestamp"]
+            return now_ms + int(delta.total_seconds() * 1000), None
+
+        # ISO-8601 with 'Z' or an offset (handles '.000Z' and '+05:30')
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00").replace("z", "+00:00"))
+            if dt.tzinfo is not None:
+                return int(dt.timestamp() * 1000), None
+        except ValueError:
+            pass
+
+        converted = convert_datetime_param(text, "time")
+        if "error" in converted:
+            return None, converted["error"]
+        if "|" not in text:
+            return None, (
+                f"'{text}' has no timezone. Add one, e.g. "
+                "'2026-06-10 10:00:00|Asia/Kolkata' or '2026-06-10T10:00:00Z'"
+            )
+        return converted["value"], None
+
     def _convert_string_parameters(self, start_time: Optional[Any], end_time: Optional[Any],
                                    duration_minutes: Optional[Any], duration_hours: Optional[Any],
                                    duration_days: Optional[Any]) -> Dict[str, Any]:
@@ -462,6 +518,24 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
                     converted_values.append(int(param_value))
                 except ValueError:
                     expected = description + (f" (e.g., {example})" if example else "")
+                    if param_name in ("start_time", "end_time"):
+                        parsed, parse_error = self._parse_time_string(param_value)
+                        if parsed is not None:
+                            converted_values.append(parsed)
+                            continue
+                        return {
+                            "elicitation_needed": True,
+                            "reason": "invalid_param_type",
+                            "api_error": [
+                                {
+                                    "field": param_name,
+                                    "issue": parse_error,
+                                    # Keep the original "expected" text as a prefix for existing callers.
+                                    "expected": f"{expected}; or {_TIME_FORMAT_HINT}",
+                                }
+                            ],
+                            "message": f"Parameter '{param_name}' could not be parsed: {parse_error}",
+                        }
                     return {
                         "elicitation_needed": True,
                         "reason": "invalid_param_type",
@@ -634,8 +708,8 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             params: Dictionary containing all parameters:
                 - application_id: Application ID (legacy support, will be treated as IMAP code)
                 - imap_code: IMAP code (e.g., EAL-012512, ORZ-000012)
-                - start_time: Start time in Unix timestamp milliseconds
-                - end_time: End time in Unix timestamp milliseconds
+                - start_time: Start time (Unix ms, "in 2 hours", ISO with zone, or "YYYY-MM-DD HH:MM:SS|TZ")
+                - end_time: End time (same formats as start_time; relative values are relative to now)
                 - duration_minutes: Duration in minutes
                 - duration_hours: Duration in hours
                 - duration_days: Duration in days
