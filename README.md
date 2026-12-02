@@ -1,5 +1,6 @@
 
-> ⚠️ **Python 3.10 Support Removed**: Python 3.10 reached end of life on October 31, 2026, and is no longer supported by this project. Python **3.11 or newer** is required.
+> ⚠️ **Python 3.10 Support Removed**: Python 3.10 reached end of life on October 31, 2026, and is no longer supported by this project. Python **3.11 or newer** is required. 
+> ⚠️ **Change in default port for docker**: Default port for docker has been changed to 8000.
 
 <!-- START doctoc generated TOC please keep comment here to allow auto update -->
 <!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
@@ -7,7 +8,7 @@
 
 - [MCP Server for IBM Instana](#mcp-server-for-ibm-instana)
   - [Quick Links](#quick-links)
-  - [Architecture Overview](#architecture-overview)
+  - [Architecture Overview](#architecture-overview)s
   - [Workflow](#workflow)
   - [Prerequisites](#prerequisites)
   - [Installing Instana MCP server](#installing-instana-mcp-server)
