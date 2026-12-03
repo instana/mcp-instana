@@ -5,7 +5,6 @@ This module provides application call group metrics-specific MCP tools for Insta
 """
 
 import logging
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 
 from mcp.types import ToolAnnotations
@@ -20,6 +19,7 @@ except ImportError as e:
     logger.error(f"Error importing Instana SDK: {e}", exc_info=True)
     raise
 
+from src.core.timestamp_utils import utc_now_ms
 from src.core.utils import (
     BaseInstanaClient,
     call_sdk_fn,
@@ -92,7 +92,7 @@ class ApplicationCallGroupMCPTools(BaseInstanaClient):
         """Return (metrics, time_frame, group) with defaults applied where None/empty."""
         if not time_frame:
             time_frame = {
-                "to": int(datetime.now().timestamp() * 1000),
+                "to": utc_now_ms(),
                 "windowSize": 3600000,
             }
         if not metrics:
@@ -186,7 +186,7 @@ class ApplicationCallGroupMCPTools(BaseInstanaClient):
                     {"metric": "latency", "aggregation": "P75", "granularity": 360}
                 ]
             time_frame: Time range for metrics
-                Example: {"to": 1688366990000, "windowSize": 600000}
+                Example: {"to": <unix_timestamp_milliseconds>, "windowSize": 600000}
             group: Grouping configuration
                 Example: {"groupbyTag": "service.name", "groupbyTagEntity": "DESTINATION"}
             tag_filter_expression: Filter expression for tags
@@ -562,7 +562,7 @@ class ApplicationCallGroupMCPTools(BaseInstanaClient):
                 "examples": [
                     {"windowSize": 3600000},  # Last hour
                     {"windowSize": 86400000},  # Last 24 hours
-                    {"to": 1688366990000, "windowSize": 600000}  # Specific time
+                    {"to": utc_now_ms(), "windowSize": 600000}  # Specific time
                 ],
                 "type": "dict",
                 "note": "If not provided, defaults to last hour"
