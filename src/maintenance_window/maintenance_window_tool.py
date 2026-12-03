@@ -71,7 +71,7 @@ Examples:
     await maintenance_client.execute_maintenance_operation(
         operation="bulk_create",
         imap_codes=["EAL-012471", "ORZ-000012", "MUR-123456"],
-        start_time="2026-06-01T02:00:00Z",
+        start_time="YYYY-MM-DDTHH:mm:ssZ",
         duration_minutes="120",
         reason="Infrastructure upgrade",
         ctx=ctx
@@ -89,13 +89,20 @@ import json
 import logging
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from instana_client.api.maintenance_configuration_api import MaintenanceConfigurationApi
 from instana_client.models.maintenance_config_v2 import MaintenanceConfigV2
 
-from src.core.timestamp_utils import get_current_timestamp
+from src.core.timestamp_utils import (
+    DEFAULT_TIMEZONE,
+    convert_datetime_param,
+    epoch_ms_to_utc,
+    get_current_timestamp,
+    parse_relative_offset_ms,
+    utc_now_iso,
+)
 from src.core.utils import (
     BaseInstanaClient,
     call_sdk_fn,
@@ -108,7 +115,13 @@ from src.core.utils import (
 logger = logging.getLogger(__name__)
 
 # Validation hint constants
-_TS_HINT_MS = "Unix timestamp in milliseconds (e.g., 1748786400000)"
+_TIME_HINT = (
+    "Unix timestamp in milliseconds (<unix_timestamp_milliseconds>), "
+    "ISO-8601 'YYYY-MM-DDTHH:mm:ssZ', 'YYYY-MM-DD HH:mm:ss|UTC' / 'YYYY-MM-DD HH:mm:ss|IST', "
+    "or relative 'now' / 'in <N> minutes|hours|days' (for example 'now', 'in 2 hours'), "
+    "which the server resolves from its own clock."
+)
+_START_TIME_GRACE_MS = 60_000  # tolerate request latency when start_time == "now"
 
 
 class MaintenanceWindowMCPTools(BaseInstanaClient):
@@ -271,7 +284,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
                 params={
                     "imap_code": "EAL-012471",
                     "template": "deployment",
-                    "start_time": 1709020800000,
+                    "start_time": "in 2 hours",
                     "reason": "v2.0 deployment"
                 },
                 ctx=ctx
@@ -281,7 +294,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             result = await execute_maintenance_operation(
                 operation="modify",
                 window_id="mw-789",
-                end_time=1709027400000,
+                end_time="in 4 hours",
                 reason="Extended due to issues",
                 ctx=ctx
             )
@@ -446,10 +459,16 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
     def _convert_string_parameters(self, start_time: Optional[Any], end_time: Optional[Any],
                                    duration_minutes: Optional[Any], duration_hours: Optional[Any],
                                    duration_days: Optional[Any]) -> Dict[str, Any]:
-        """Convert string parameters to integers and validate."""
+        """
+        Convert string parameters to integers and validate.
+
+        start_time and end_time accept epoch milliseconds (int or digit string), ISO-8601
+        ('YYYY-MM-DDTHH:mm:ssZ') or 'YYYY-MM-DD HH:mm:ss|<timezone>'. Both also accept 'now' and
+        'in <N> minutes|hours|days'. All are converted to epoch milliseconds. Duration values must be integers.
+        """
         conversions = [
-            ("start_time", start_time, "Unix timestamp in milliseconds (integer)", "1745020800000"),
-            ("end_time", end_time, "Unix timestamp in milliseconds", None),
+            ("start_time", start_time, _TIME_HINT, None),
+            ("end_time", end_time, _TIME_HINT, None),
             ("duration_minutes", duration_minutes, "integer", "120 for 2 hours"),
             ("duration_hours", duration_hours, "integer", "2"),
             ("duration_days", duration_days, "integer", "1")
@@ -457,27 +476,89 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
 
         converted_values = []
         for param_name, param_value, description, example in conversions:
-            if param_value is not None and isinstance(param_value, str):
+            is_time_param = param_name in ("start_time", "end_time")
+            value = param_value
+            if isinstance(param_value, str):
                 try:
-                    converted_values.append(int(param_value))
+                    value = int(param_value)
                 except ValueError:
-                    expected = description + (f" (e.g., {example})" if example else "")
-                    return {
-                        "elicitation_needed": True,
-                        "reason": "invalid_param_type",
-                        "api_error": [
-                            {
-                                "field": param_name,
-                                "issue": f"'{param_value}' cannot be converted to an integer",
-                                "expected": expected
-                            }
-                        ],
-                        "message": f"Parameter '{param_name}' must be {expected}, got: '{param_value}'"
-                    }
-            else:
-                converted_values.append(param_value)
+                    value = self._resolve_time_string(param_value, param_name) if is_time_param else None
+                    if value is None:
+                        return self._invalid_param_response(param_name, param_value, description, example)
+
+            # Reject 0, negative, second-resolution and otherwise implausible epoch values up front,
+            # so they never reach the API (or epoch_ms_to_utc) as 1970-01-xx dates.
+            if is_time_param and value is not None and not self._is_plausible_epoch_ms(value):
+                return self._invalid_param_response(
+                    param_name, param_value, description, example,
+                    issue=(
+                        f"'{param_value}' is not a plausible Unix timestamp in milliseconds "
+                        "(0, negative and second-resolution values are rejected)"
+                    ),
+                )
+            converted_values.append(value)
 
         return {"values": tuple(converted_values)}
+
+    @staticmethod
+    def _is_plausible_epoch_ms(value: Any) -> bool:
+        """Return True if value is a plausible 13-digit Unix millisecond timestamp."""
+        try:
+            epoch_ms_to_utc(value)
+        except ValueError:
+            return False
+        return True
+
+    def _resolve_time_string(self, value: str, param_name: str) -> Optional[int]:
+        """Resolve 'now', 'in <N> <unit>' or a datetime string to epoch milliseconds, or None if invalid."""
+        relative_ms = self._parse_relative_start(value)
+        if relative_ms is not None:
+            return relative_ms
+        result = convert_datetime_param(value, param_name)
+        return None if "error" in result else result["value"]
+
+    @staticmethod
+    def _invalid_param_response(
+        param_name: str,
+        param_value: Any,
+        description: str,
+        example: Optional[str],
+        issue: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Build the elicitation response for an invalid parameter value (includes the current UTC time)."""
+        expected = description + (f" (e.g., {example})" if example else "")
+        current_time = utc_now_iso()
+        return {
+            "elicitation_needed": True,
+            "reason": "invalid_param_type",
+            "current_time_utc": current_time,
+            "api_error": [
+                {
+                    "field": param_name,
+                    "issue": issue or f"'{param_value}' is not a valid value",
+                    "expected": expected
+                }
+            ],
+            "message": f"Parameter '{param_name}' must be {expected}, got: '{param_value}'. Current UTC time: {current_time}"
+        }
+
+    @staticmethod
+    def _parse_relative_start(value: str) -> Optional[int]:
+        """
+        Resolve 'now' or a relative expression ('in 2 hours', '30 minutes ago') to epoch milliseconds.
+
+        Uses the server's UTC clock and the same parser as every other tool
+        (core.timestamp_utils.parse_relative_offset_ms). Returns None if the value is not in that form.
+        """
+        now_ms = get_current_timestamp(timezone=DEFAULT_TIMEZONE, output_unit="milliseconds")["timestamp"]
+        if value.strip().lower() == "now":
+            return now_ms
+
+        try:
+            offset_ms = parse_relative_offset_ms(value)
+        except ValueError:
+            return None  # absurdly large amount: reported as an invalid value by the caller
+        return None if offset_ms is None else now_ms + offset_ms
 
     def _validate_operation(self, operation: str) -> Optional[Dict[str, Any]]:
         """Validate that the operation is supported."""
@@ -551,7 +632,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
                 params=params, ctx=ctx, resource_type=resource_type, tool_name=tool_name
             ),
             "validate": lambda: self._validate_window_params(
-                application_id=application_id or imap_code, start_time=start_time
+                application_id=application_id or imap_code, start_time=start_time, end_time=end_time
             ),
             "get_templates": lambda: self._get_templates()
         }
@@ -702,7 +783,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
                 return time_validation_error
 
             # Generate maintenance window name
-            date_str = datetime.fromtimestamp(start_time / 1000).strftime("%Y_%m_%d")
+            date_str = epoch_ms_to_utc(start_time).strftime("%Y_%m_%d")
             reason_sanitized = (reason or template_config.get("description", "Maintenance")).replace(" ", "_")
             window_name = f"{target_code}_{reason_sanitized}_{date_str}"
 
@@ -732,7 +813,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             logger.info(f"Scheduling Type: {scheduling_obj.get('type')}")
             if scheduling_obj.get('type') == 'RECURRENT':
                 logger.info(f"RRULE in payload: {scheduling_obj.get('rrule')}")
-            logger.info(f"Start Time: {start_time} ({datetime.fromtimestamp(start_time/1000).strftime('%Y-%m-%d %H:%M:%S UTC')})")
+            logger.info(f"Start Time: {start_time} ({epoch_ms_to_utc(start_time).strftime(self.DATETIME_FORMAT_UTC)})")
             logger.info(f"Duration: {duration_amount} {duration_unit}")
             logger.info(f"Window ID: {window_id}")
 
@@ -820,7 +901,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             errors.append({
                 "field": "start_time",
                 "issue": self.ERROR_START_TIME_REQUIRED,
-                "expected": _TS_HINT_MS
+                "expected": _TIME_HINT
             })
         if template and template not in self.TEMPLATES:
             errors.append({
@@ -953,15 +1034,17 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         end_time: int
     ) -> Optional[Dict[str, Any]]:
         """Validate time range for maintenance window."""
-        current_time_result = get_current_timestamp(timezone="UTC", output_unit="milliseconds")
+        current_time_result = get_current_timestamp(timezone=DEFAULT_TIMEZONE, output_unit="milliseconds")
         current_time = current_time_result["timestamp"]
 
-        if start_time < current_time:
-            start_dt = datetime.fromtimestamp(start_time / 1000)
-            current_dt = datetime.fromtimestamp(current_time / 1000)
+        # Allow a 60-second grace window to account for network/execution latency when start_time is "now"
+        if start_time < current_time - _START_TIME_GRACE_MS:
+            start_dt = epoch_ms_to_utc(start_time)
+            current_dt = epoch_ms_to_utc(current_time)
             return {
                 "elicitation_needed": True,
                 "reason": "invalid_time_params",
+                "current_time_utc": utc_now_iso(),
                 "api_error": [
                     {
                         "field": "start_time",
@@ -972,7 +1055,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
                         "expected": f"A timestamp after {current_dt.strftime(self.DATETIME_FORMAT_UTC)}"
                     }
                 ],
-                "message": f"start_time is in the past ({start_dt.strftime(self.DATETIME_FORMAT_UTC)}). Provide a future timestamp."
+                "message": f"start_time is in the past ({start_dt.strftime(self.DATETIME_FORMAT_UTC)}). Current UTC time: {current_dt.strftime(self.DATETIME_FORMAT_UTC)}. Provide a future timestamp."
             }
 
         if end_time <= start_time:
@@ -1035,6 +1118,15 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
 
         return scheduling_obj
 
+    @staticmethod
+    def _format_rrule_until(dt: datetime) -> str:
+        """Format a datetime as an RRULE UNTIL value (YYYYMMDDTHHMMSSZ) in true UTC.
+
+        Offset-aware values are converted to UTC; naive values are assumed to already be UTC.
+        """
+        dt = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+        return dt.strftime("%Y%m%dT%H%M%SZ")
+
     def _process_rrule_with_until(
         self,
         rrule: str,
@@ -1043,11 +1135,13 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         """Process RRULE and add UNTIL if provided."""
         if until_date:
             logger.info("Processing until_date for RRULE...")
-            try:
-                # Try parsing ISO format
-                until_dt = datetime.fromisoformat(until_date.replace('Z', '+00:00'))
-                # Format as YYYYMMDDTHHMMSSZ for RRULE
-                until_formatted = until_dt.strftime('%Y%m%dT%H%M%SZ')
+            # Single parser shared with the modify path: handles offsets, naive values and date-only
+            # values (a date-only until_date means the end of that day, 23:59:59 UTC).
+            until_formatted, parse_error = self._parse_until_date(until_date)
+            if parse_error or until_formatted is None:
+                logger.warning(f"Could not parse until_date '{until_date}': {parse_error}, using rrule as-is")
+                rrule_with_until = rrule
+            else:
                 logger.info(f"Converted until_date: {until_date} -> {until_formatted}")
 
                 # Add UNTIL to rrule if not already present
@@ -1057,9 +1151,6 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
                 else:
                     rrule_with_until = rrule
                     logger.info("RRULE already contains UNTIL, using as-is")
-            except Exception as e:
-                logger.warning(f"Could not parse until_date '{until_date}': {e}, using rrule as-is")
-                rrule_with_until = rrule
         else:
             logger.info("No until_date provided, using RRULE without UNTIL")
             rrule_with_until = rrule
@@ -1119,8 +1210,8 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         template_config: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Format success response for window creation."""
-        start_dt = datetime.fromtimestamp(start_time / 1000)
-        end_dt = datetime.fromtimestamp(end_time / 1000)
+        start_dt = epoch_ms_to_utc(start_time)
+        end_dt = epoch_ms_to_utc(end_time)
 
         return {
             "operation": "create",
@@ -1247,12 +1338,12 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
                 else:
                     dt = datetime.fromisoformat(until_date + "T23:59:59+00:00")
             else:
-                dt = datetime.fromtimestamp(until_date / 1000)
+                dt = epoch_ms_to_utc(until_date)
 
-            return dt.strftime("%Y%m%dT%H%M%SZ"), None
+            return self._format_rrule_until(dt), None
         except Exception as e:
             logger.error(f"Error parsing until_date: {e}")
-            return None, f"Invalid until_date format: {until_date}. Use ISO format like '2026-03-18T23:59:59Z'"
+            return None, f"Invalid until_date format: {until_date}. Use ISO format like 'YYYY-MM-DDTHH:mm:ssZ'"
 
     def _update_rrule_with_until(self, existing_rrule: str, until_rrule: str) -> str:
         """Update existing RRULE with new UNTIL value."""
@@ -1399,8 +1490,8 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             end_time: New end time in Unix timestamp milliseconds (not used - duration is used instead)
             duration_minutes: New duration in minutes
             reason: Reason for modification (used to update window name)
-            rrule: New recurrence rule (e.g., "FREQ=DAILY;INTERVAL=1;UNTIL=20260318T235959Z")
-            until_date: New end date for recurrence in ISO format (e.g., "2026-03-18T23:59:59Z")
+            rrule: New recurrence rule (e.g., "FREQ=DAILY;INTERVAL=1;UNTIL=YYYYMMDDTHHMMSSZ")
+            until_date: New end date for recurrence in ISO format (e.g., "YYYY-MM-DDTHH:mm:ssZ")
             ctx: MCP context
 
         Returns:
@@ -1539,7 +1630,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             # Read the response (delete typically returns empty response)
             _ = response.data
 
-            closed_at = get_current_timestamp(timezone="UTC", output_unit="milliseconds")["timestamp"]
+            closed_at = get_current_timestamp(timezone=DEFAULT_TIMEZONE, output_unit="milliseconds")["timestamp"]
 
             logger.info(f"Maintenance window closed successfully: {window_id}")
 
@@ -1665,7 +1756,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             logger.info(f"Number of windows in all_windows: {len(all_windows)}")
 
             # Get current time for time-based filtering
-            current_time_result = get_current_timestamp(timezone="UTC", output_unit="milliseconds")
+            current_time_result = get_current_timestamp(timezone=DEFAULT_TIMEZONE, output_unit="milliseconds")
             current_time = current_time_result["timestamp"]
 
             # Filter for active windows using helper method
@@ -1993,7 +2084,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
                 errors.append({
                     "field": "start_time",
                     "issue": self.ERROR_START_TIME_REQUIRED,
-                    "expected": _TS_HINT_MS
+                    "expected": _TIME_HINT
                 })
             if errors:
                 return {
@@ -2053,7 +2144,8 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
     async def _validate_window_params(
         self,
         application_id: Optional[str],
-        start_time: Optional[int]
+        start_time: Optional[int],
+        end_time: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Validate maintenance window parameters without creating.
@@ -2061,6 +2153,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         Args:
             application_id: Application ID
             start_time: Start time
+            end_time: Optional end time; when given it must be after start_time
 
         Returns:
             Dictionary with validation results
@@ -2078,13 +2171,21 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             errors.append({
                 "field": "start_time",
                 "issue": "start_time is required",
-                "expected": _TS_HINT_MS
+                "expected": _TIME_HINT
             })
-        elif start_time < get_current_timestamp(timezone="UTC", output_unit="milliseconds")["timestamp"]:
+        elif start_time < get_current_timestamp(timezone=DEFAULT_TIMEZONE, output_unit="milliseconds")["timestamp"] - _START_TIME_GRACE_MS:
             errors.append({
                 "field": "start_time",
                 "issue": "start_time cannot be in the past",
                 "expected": "A future Unix timestamp in milliseconds"
+            })
+
+        if start_time and end_time is not None and end_time <= start_time:
+            errors.append({
+                "field": "end_time",
+                "issue": "end_time must be after start_time",
+                "start_time": start_time,
+                "end_time": end_time
             })
 
         if errors:

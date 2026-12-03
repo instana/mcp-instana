@@ -854,6 +854,51 @@ class TestSdkTimeoutHandling(unittest.TestCase):
         )
 
 
+class TestLogAlertRestoreTimestamp(unittest.TestCase):
+    """The restore confirmation names the version time in UTC and survives odd 'created' values."""
+
+    def setUp(self):
+        TestLogAlertConfigurationMCPTools.setUp(self)
+        self.client.log_alert_api.restore_log_alert_config = MagicMock()
+
+    def _restore(self, created):
+        return asyncio.run(self.client.restore_log_alert_config(id="alert-1", created=created))
+
+    def test_message_contains_the_version_time_in_utc(self):
+        result = self._restore(1773131400000)
+        self.assertTrue(result["success"])
+        self.assertIn("2026-03-10T08:30:00+00:00", result["message"])
+
+    def test_message_is_the_same_whatever_the_process_timezone(self):
+        import os as _os
+        import time
+        if not hasattr(time, "tzset"):
+            self.skipTest("time.tzset not available on this platform")
+        original = _os.environ.get("TZ")
+        try:
+            for tz in ("Asia/Kolkata", "America/Los_Angeles", "UTC"):
+                _os.environ["TZ"] = tz
+                time.tzset()
+                with self.subTest(tz=tz):
+                    self.assertIn("2026-03-10T08:30:00+00:00", self._restore(1773131400000)["message"])
+        finally:
+            if original is None:
+                _os.environ.pop("TZ", None)
+            else:
+                _os.environ["TZ"] = original
+            time.tzset()
+
+    def test_implausible_created_still_reports_success_with_the_raw_value(self):
+        for created in (0, 1773131400):
+            with self.subTest(created=created):
+                self.client.log_alert_api.restore_log_alert_config.reset_mock()
+                result = self._restore(created)
+                self.assertTrue(result["success"])
+                self.assertNotIn("1970", result["message"])
+                self.assertIn(str(created), result["message"])
+                self.client.log_alert_api.restore_log_alert_config.assert_called_once_with(id="alert-1", created=created)
+
+
 if __name__ == '__main__':
     unittest.main()
 

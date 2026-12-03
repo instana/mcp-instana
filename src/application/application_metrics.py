@@ -27,6 +27,7 @@ except ImportError as e:
     logger.error(f"Error importing Instana SDK: {e}", exc_info=True)
     raise
 
+from src.core.timestamp_utils import utc_now_ms
 from src.core.utils import BaseInstanaClient, register_as_tool, with_header_auth
 
 # Configure logger for this module
@@ -84,7 +85,7 @@ class ApplicationMetricsMCPTools(BaseInstanaClient):
 
             # Set default time range if not provided
             if not time_frame:
-                to_time = int(datetime.now().timestamp() * 1000)
+                to_time = utc_now_ms()
                 from_time = to_time - (60 * 60 * 1000)  # Default to 1 hour
                 time_frame = {
                     "from": from_time,

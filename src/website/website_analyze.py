@@ -6,7 +6,6 @@ This module provides website analyze-specific MCP tools for Instana monitoring.
 
 import json
 import logging
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 
 # Constants
@@ -305,7 +304,7 @@ class WebsiteAnalyzeMCPTools(BaseInstanaClient):
                     "value": "robot-shop"
                 }
             time_frame: Time range for metrics
-                Example: {"to": null, "windowSize": 3600000}
+                Example: {"windowSize": 3600000}  (omit "to" for "now")
             beacon_type: Type of beacon (PAGELOAD, ERROR, RESOURCE, etc.)
             fill_time_series: Whether to fill missing data points with timestamp and value 0
             order: Ordering configuration

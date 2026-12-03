@@ -13,6 +13,10 @@ from fastmcp import Context
 from mcp.types import ToolAnnotations
 
 from src.core.pagination import apply_navigation
+from src.core.timestamp_utils import (
+    convert_datetime_param,
+    convert_nested_datetime_param,
+)
 from src.core.utils import BaseInstanaClient, register_as_tool
 
 logger = logging.getLogger(__name__)
@@ -130,7 +134,7 @@ METRICS (resource_type="metrics"):
         payload: Complete request body as a dict or JSON string with the following fields:
             - metrics (required): List of metric/aggregation objects
                   e.g. [{"metric": "synthetic.metricsResponseTime", "aggregation": "SUM"}]
-            - timeFrame (optional): {"to": <unix_ms>, "windowSize": <milliseconds>}
+            - timeFrame (optional): {"windowSize": <milliseconds>, "to": <optional>} — see "Time parameters" section below for "to" format rules. Omit "to" to use the current time.
             - pagination (optional): {"page": 1, "pageSize": 3}
             - groups (optional): List of grouping objects. Each object MUST include all three fields:
                   - groupbyTag (required): tag name from get_synthetic_tag_catalog (use_case="GROUPING")
@@ -226,7 +230,7 @@ ALERT (resource_type="alert"):
         Filter by synthetic_test_id to scope to a specific test.
 
     find - Get a specific Smart Alert Configuration by ID (may return deleted configs)
-        params: {id (required), valid_on (optional Unix timestamp ms)}
+        params: {id (required), valid_on (optional Unix timestamp ms OR datetime string, e.g. "YYYY-MM-DD HH:mm:ss|UTC")}
 
     find_versions - Get all versions of a Smart Alert Configuration
         params: {id (required)}
@@ -288,6 +292,13 @@ ALERT (resource_type="alert"):
         - gracePeriod (optional): int, ms the alert stays open after conditions clear
         - includeOnDemand (optional): bool
 
+Time parameters:
+    - Relative window (preferred): pass only timeFrame {"windowSize": <milliseconds>} and omit "to"; the server uses the current time.
+    - Relative to now (for any absolute-time parameter): "now", "yesterday", "<N> seconds|minutes|hours|days|weeks ago" or "in <N> seconds|minutes|hours|days|weeks" (for example "2 days ago", "in 2 hours"). The server resolves these from its own UTC clock, so use them instead of computing a timestamp yourself.
+    - Absolute time (only when the user gave one): <unix_timestamp_milliseconds>, "YYYY-MM-DDTHH:mm:ssZ" or "YYYY-MM-DD HH:mm:ss|UTC". A datetime string without a zone is read as UTC. If the user named a timezone (e.g. IST), keep their local time and append that zone after "|" (e.g. "YYYY-MM-DD HH:mm:ss|IST") instead of converting to UTC yourself.
+    - All times are UTC. Never guess the current date or time.
+    - If the user provides a date without a year (e.g. "26 Oct 9 am IST"), pass it as-is without adding a year (e.g. "26 October, 9:00 AM|IST"). The server will automatically substitute the current year.
+
 Args:
     resource_type: "catalog", "metrics", "settings", "test_playback", or "alert"
     operation: Specific operation for the resource type
@@ -301,16 +312,16 @@ Examples:
     resource_type="catalog", operation="get_synthetic_catalog_metrics"
     resource_type="catalog", operation="get_synthetic_tag_catalog", params={"use_case": "FILTERING"}
     # metrics
-    resource_type="metrics", operation="get_metrics_result", params={"payload": {"metrics": [{"metric": "synthetic.metricsResponseTime", "aggregation": "SUM"}], "timeFrame": {"to": 0, "windowSize": 3600000}}}
+    resource_type="metrics", operation="get_metrics_result", params={"payload": {"metrics": [{"metric": "synthetic.metricsResponseTime", "aggregation": "SUM"}], "timeFrame": {"windowSize": 3600000}}}
     # settings
     resource_type="settings", operation="get_synthetic_test", params={"test_name": "Login Flow"}
     resource_type="settings", operation="get_synthetic_tests", params={"limit": 20, "sort": "+label"}
     resource_type="settings", operation="get_all_datacenters", params={"status": "Online"}
     resource_type="settings", operation="get_location_by_id", params={"location_name": "ap-south-1(Mumbai)"}
     # test_playback
-    resource_type="test_playback", operation="get_synthetic_result_analytic", params={"payload": {"syntheticMetrics": ["synthetic.metricsResponseTime", "synthetic.metricsStatus"], "analyticFunction": "LAST_VALUE", "timeFrame": {"to": 0, "windowSize": 144000000}}}
-    resource_type="test_playback", operation="get_synthetic_result_list", params={"payload": {"syntheticMetrics": ["synthetic.metricsStatus", "synthetic.errors"], "timeFrame": {"to": 0, "windowSize": 3600000}, "tagFilterExpression": {"type": "TAG_FILTER", "name": "synthetic.locationId", "operator": "EQUALS", "entity": "NOT_APPLICABLE", "stringValue": "<location_id>"}}}
-    resource_type="test_playback", operation="get_test_summary_list", params={"payload": {"metrics": [{"metric": "success_rate", "aggregation": "MEAN", "granularity": 600}], "timeFrame": {"to": 0, "windowSize": 1800000}}}
+    resource_type="test_playback", operation="get_synthetic_result_analytic", params={"payload": {"syntheticMetrics": ["synthetic.metricsResponseTime", "synthetic.metricsStatus"], "analyticFunction": "LAST_VALUE", "timeFrame": {"windowSize": 144000000}}}
+    resource_type="test_playback", operation="get_synthetic_result_list", params={"payload": {"syntheticMetrics": ["synthetic.metricsStatus", "synthetic.errors"], "timeFrame": {"windowSize": 3600000}, "tagFilterExpression": {"type": "TAG_FILTER", "name": "synthetic.locationId", "operator": "EQUALS", "entity": "NOT_APPLICABLE", "stringValue": "<location_id>"}}}
+    resource_type="test_playback", operation="get_test_summary_list", params={"payload": {"metrics": [{"metric": "success_rate", "aggregation": "MEAN", "granularity": 600}], "timeFrame": {"windowSize": 1800000}}}
     resource_type="test_playback", operation="get_synthetic_result_metadata", params={"testid": "abc123", "testresultid": "res456"}
     resource_type="test_playback", operation="get_synthetic_result_detail_data", params={"testid": "abc123", "testresultid": "res456", "detail_type": "HAR"}
     # alert
@@ -324,7 +335,7 @@ Examples:
     resource_type="alert", operation="delete", params={"id": "alert-123"}
     resource_type="alert", operation="enable", params={"id": "alert-123"}
     resource_type="alert", operation="disable", params={"id": "alert-123"}
-    resource_type="alert", operation="restore", params={"id": "alert-123", "created": 1710658800000}"""
+    resource_type="alert", operation="restore", params={"id": "alert-123", "created": <unix_timestamp_milliseconds>}"""
     )
     async def manage_synthetics(
         self,
@@ -376,6 +387,17 @@ Examples:
                         "message": f"Invalid operation '{operation}' for resource_type 'metrics'. Valid operations: {METRICS_VALID_OPERATIONS}"
                     }
                 payload = params.get("payload")
+                # Convert datetime string in payload.timeFrame.to to a Unix ms timestamp if needed
+                if isinstance(payload, dict):
+                    conversion_result = convert_nested_datetime_param(payload, "timeFrame", "to")
+                    if "error" in conversion_result:
+                        return {
+                            "elicitation_needed": True,
+                            "reason": "invalid_time_params",
+                            "api_error": [{"field": "payload.timeFrame.to", "issue": conversion_result["error"]}],
+                            "message": conversion_result["error"],
+                        }
+                    payload = conversion_result["params"]
                 logger.debug("[manage_synthetics] Routing to Synthetic Metrics get_metrics_result | payload=%s", payload)
                 result = await self.synthetic_metrics_client.get_metrics_result(
                     payload=payload,
@@ -618,6 +640,31 @@ Examples:
             }
 
         try:
+            # Convert datetime string in payload.timeFrame.to to a Unix ms timestamp if needed
+            payload = params.get("payload")
+            if isinstance(payload, dict):
+                conversion_result = convert_nested_datetime_param(payload, "timeFrame", "to")
+                if "error" in conversion_result:
+                    return {
+                        "elicitation_needed": True,
+                        "reason": "invalid_time_params",
+                        "api_error": [{"field": "payload.timeFrame.to", "issue": conversion_result["error"]}],
+                        "message": conversion_result["error"],
+                    }
+                params = {**params, "payload": conversion_result["params"]}
+
+            # The metadata / detail-data operations take a flat start_time rather than a payload
+            if params.get("start_time") is not None:
+                start_conversion = convert_datetime_param(params["start_time"], "start_time")
+                if "error" in start_conversion:
+                    return {
+                        "elicitation_needed": True,
+                        "reason": "invalid_time_params",
+                        "api_error": [{"field": "start_time", "issue": start_conversion["error"]}],
+                        "message": start_conversion["error"],
+                    }
+                params = {**params, "start_time": start_conversion["value"]}
+
             logger.debug("[_handle_test_playback] Routing to execute_playback_operation | operation=%s, params=%s", operation, params)
             result = await self.synthetic_test_playback_client.execute_playback_operation(
                 operation=operation,
@@ -677,7 +724,15 @@ Examples:
             raw_page_size = params.get("pageSize")
         try:
             if operation == "find" and params.get("valid_on") is not None:
-                valid_on = _coerce_int(params["valid_on"], "valid_on")
+                valid_on_conversion = convert_datetime_param(params["valid_on"], "valid_on")
+                if "error" in valid_on_conversion:
+                    return {
+                        "elicitation_needed": True,
+                        "reason": "invalid_time_params",
+                        "api_error": [{"field": "valid_on", "issue": valid_on_conversion["error"]}],
+                        "message": valid_on_conversion["error"],
+                    }
+                valid_on = int(valid_on_conversion["value"])
             elif operation == "restore":
                 created = _coerce_int(params["created"], "created")
             elif operation == "find_active":

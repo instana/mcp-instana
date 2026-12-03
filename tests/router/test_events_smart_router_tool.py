@@ -10,6 +10,8 @@ import unittest
 from functools import wraps
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from src.core.timestamp_utils import utc_now_ms
+
 
 # Create a null handler that will discard all log messages
 class NullHandler(logging.Handler):
@@ -368,6 +370,87 @@ class TestEventsSmartRouterMCPTool(unittest.TestCase):
 
         self.assertIn("results", result)
         self.assertEqual(result["operation"], "get_events")
+
+
+class TestEventsTimeHandling(unittest.TestCase):
+    """from_time / to_time handling across get_events, get_kubernetes_info_events and get_agent_monitoring_events."""
+
+    OPS = ("get_events", "get_kubernetes_info_events", "get_agent_monitoring_events")
+
+    def setUp(self):
+        TestEventsSmartRouterMCPTool.setUp(self)
+        self.captured = {}
+
+        async def capture_events(*args, **kwargs):
+            self.captured.update(kwargs["filters"])
+            return {}
+
+        async def capture_flat(*args, **kwargs):
+            self.captured.update(kwargs)
+            return {}
+
+        self.mock_events.get_events = capture_events
+        self.mock_events.get_kubernetes_info_events = capture_flat
+        self.mock_events.get_agent_monitoring_events = capture_flat
+
+    def _call(self, operation, **times):
+        params = {"filters": dict(times)} if operation == "get_events" else dict(times)
+        return asyncio.run(self.router.manage_events(operation=operation, params=params))
+
+    def _each_op(self, **times):
+        for operation in self.OPS:
+            self.captured.clear()
+            with self.subTest(operation=operation):
+                yield self._call(operation, **times)
+
+    def test_no_times_forwards_none_so_the_client_uses_time_range(self):
+        for _ in self._each_op():
+            self.assertIsNone(self.captured["from_time"])
+            self.assertIsNone(self.captured["to_time"])
+
+    def test_zero_times_are_rejected_not_sent_as_1970(self):
+        for field in ("from_time", "to_time"):
+            for result in self._each_op(**{field: 0}):
+                self.assertTrue(result["elicitation_needed"])
+                self.assertIn("datetime conversion failed", result["reason"])
+                self.assertNotIn("from_time", self.captured)
+
+    def test_now_and_relative_range_resolve(self):
+        for _ in self._each_op(from_time="2 hours ago", to_time="now"):
+            self.assertLess(abs(self.captured["from_time"] - (utc_now_ms() - 7_200_000)), 10_000)
+            self.assertLess(abs(self.captured["to_time"] - utc_now_ms()), 10_000)
+
+    def test_yesterday_resolves(self):
+        for _ in self._each_op(from_time="yesterday"):
+            self.assertLess(abs(self.captured["from_time"] - (utc_now_ms() - 86_400_000)), 10_000)
+
+    def test_zoned_range_is_honoured(self):
+        for _ in self._each_op(from_time="2026-03-10 13:00:00|IST", to_time="10 March 2026, 2:00 PM IST"):
+            self.assertEqual(self.captured["from_time"], 1773131400000 - 3_600_000)
+            self.assertEqual(self.captured["to_time"], 1773131400000)
+
+    def test_iso_forms_resolve_to_the_same_instant(self):
+        for value in ("2026-03-10T08:30:00Z", "2026-03-10T08:30:00.000Z", "2026-03-10T14:00:00+05:30"):
+            for _ in self._each_op(to_time=value):
+                self.assertEqual(self.captured["to_time"], 1773131400000)
+
+    def test_millisecond_epoch_passes_through(self):
+        for _ in self._each_op(from_time=1773127800000, to_time=1773131400000):
+            self.assertEqual(self.captured["from_time"], 1773127800000)
+            self.assertEqual(self.captured["to_time"], 1773131400000)
+
+    def test_seconds_negative_and_garbage_are_rejected(self):
+        for field in ("from_time", "to_time"):
+            for bad in (1773131400, -5, "not a date", "99999999999 days ago"):
+                for result in self._each_op(**{field: bad}):
+                    self.assertTrue(result["elicitation_needed"])
+                    self.assertIn("datetime conversion failed", result["reason"])
+                    self.assertNotIn("from_time", self.captured)
+
+    def test_time_range_is_forwarded_untouched_alongside_absent_times(self):
+        for _ in self._each_op(time_range="last 2 hours"):
+            self.assertEqual(self.captured["time_range"], "last 2 hours")
+            self.assertIsNone(self.captured["from_time"])
 
 
 if __name__ == '__main__':

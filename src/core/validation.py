@@ -63,8 +63,9 @@ BooleanCoercer
 """
 
 import re
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple, Union
+
+from src.core.timestamp_utils import utc_now_ms
 
 # Non-canonical key spellings LLMs emit, mapped to the SDK keys. The SDK drops
 # the aliases silently, so StructureValidator.normalize_* renames them.
@@ -176,7 +177,7 @@ class TimeValidator:
             return ValidationError(
                 field=field_name,
                 message=f"{field_name} is required",
-                example="1770429420000"
+                example=str(utc_now_ms())
             )
 
         # If not required and not provided, it's valid
@@ -189,11 +190,11 @@ class TimeValidator:
                 field=field_name,
                 message=f"{field_name} must be an integer (milliseconds since epoch)",
                 provided_value=value,
-                example="1770429420000"
+                example=str(utc_now_ms())
             )
 
         # Check if timestamp is reasonable (not too old)
-        current_time_ms = int(datetime.now().timestamp() * 1000)
+        current_time_ms = utc_now_ms()
 
         if value < TimeValidator.MIN_TIMESTAMP_MS:
             return ValidationError(
@@ -974,7 +975,7 @@ class StructureValidator:
                 "message": (
                     f"{field_name} must be a dict, e.g.:\n"
                     f'  {{"windowSize": 3600000}}\n'
-                    f'  {{"to": 1710658800000, "windowSize": 3600000}}'
+                    f'  {{"to": {utc_now_ms()}, "windowSize": 3600000}}'
                 ),
             }
 

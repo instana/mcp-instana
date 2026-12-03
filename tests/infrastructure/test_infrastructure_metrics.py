@@ -160,13 +160,9 @@ class TestInfrastructureMetricsMCPTools(unittest.TestCase):
         self.assertTrue(result["elicitation_needed"])
         self.assertIn("query_filter", result["missing_parameters"])
 
-    @patch('src.infrastructure.infrastructure_metrics.datetime')
-    def test_get_infrastructure_metrics_with_defaults(self, mock_datetime):
+    @patch('src.infrastructure.infrastructure_metrics.default_window', return_value=(1000000 - 3600000, 1000000))
+    def test_get_infrastructure_metrics_with_defaults(self, mock_default_window):
         """Test get_infrastructure_metrics with default time_frame and rollup"""
-        # Set up the mock datetime
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-        mock_datetime.now = MagicMock(return_value=mock_now)
 
         # Set up the mock response
         mock_result = {
@@ -313,6 +309,64 @@ class TestInfrastructureMetricsMCPTools(unittest.TestCase):
         self.assertIn("error", result)
         self.assertIn("Failed to get infrastructure metrics", result["error"])
         self.assertIn("Test error", result["error"])
+
+
+class TestInfrastructureMetricsTimeFrame(unittest.TestCase):
+    """The request timeFrame is resolved dynamically; explicit values are passed through untouched."""
+
+    NOW = 1773131400000  # 2026-03-10 08:30:00 UTC
+    HOUR = 3600000
+
+    def setUp(self):
+        TestInfrastructureMetricsMCPTools.setUp(self)
+        self.client.metrics_api.get_infrastructure_metrics = MagicMock(return_value={"items": []})
+
+    def tearDown(self):
+        TestInfrastructureMetricsMCPTools.tearDown(self)
+
+    def _time_frame_sent(self, **kwargs):
+        asyncio.run(self.client.get_infrastructure_metrics(
+            metrics=["cpu.usage"], plugin="host", query="entity.type:host", **kwargs))
+        return mock_combined_metrics.call_args.kwargs["timeFrame"]
+
+    def test_default_time_frame_is_last_hour_ending_at_the_patched_clock(self):
+        with patch("src.infrastructure.infrastructure_metrics.default_window",
+                   return_value=(1000000 - self.HOUR, 1000000)) as dw:
+            frame = self._time_frame_sent()
+        dw.assert_called_once_with(self.HOUR)
+        self.assertEqual(frame, {"from": 1000000 - self.HOUR, "to": 1000000})
+
+    def test_default_time_frame_uses_real_clock_when_not_patched(self):
+        with patch("src.core.timestamp_utils.utc_now_ms", return_value=self.NOW):
+            frame = self._time_frame_sent()
+        self.assertEqual(frame["to"] - frame["from"], self.HOUR)
+        self.assertGreater(frame["from"], 1_700_000_000_000)
+
+    def test_default_time_frame_follows_the_clock(self):
+        with patch("src.core.timestamp_utils.utc_now_ms", return_value=self.NOW):
+            first = self._time_frame_sent()
+        with patch("src.core.timestamp_utils.utc_now_ms", return_value=self.NOW + 60_000):
+            second = self._time_frame_sent()
+        self.assertEqual(second["to"] - first["to"], 60_000)
+        self.assertEqual(second["from"] - first["from"], 60_000)
+
+    def test_empty_time_frame_is_replaced_with_default(self):
+        frame = self._time_frame_sent(time_frame={})
+        self.assertEqual(frame["to"] - frame["from"], self.HOUR)
+
+    def test_explicit_time_frame_is_passed_through_unchanged(self):
+        explicit = {"from": 1773127800000, "to": 1773131400000}
+        with patch("src.infrastructure.infrastructure_metrics.default_window") as dw:
+            frame = self._time_frame_sent(time_frame=explicit)
+        dw.assert_not_called()
+        self.assertEqual(frame, explicit)
+
+    def test_default_rollup_does_not_affect_time_frame(self):
+        asyncio.run(self.client.get_infrastructure_metrics(
+            metrics=["cpu.usage"], plugin="host", query="entity.type:host"))
+        kwargs = mock_combined_metrics.call_args.kwargs
+        self.assertEqual(kwargs["rollup"], 60)
+        self.assertEqual(set(kwargs["timeFrame"]), {"from", "to"})
 
 
 if __name__ == '__main__':

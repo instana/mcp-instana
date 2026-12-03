@@ -4,10 +4,12 @@ Tests for Validation Module
 This module contains comprehensive tests for the validation utility functions.
 """
 
+import re
 import unittest
 from datetime import datetime
 from unittest.mock import patch
 
+from src.core.timestamp_utils import utc_now_ms
 from src.core.validation import (
     ENTITY_GUIDANCE_CALL_SEMANTICS,
     ENTITY_GUIDANCE_EUM,
@@ -166,6 +168,16 @@ class TestTimeValidator(unittest.TestCase):
         self.assertIsNotNone(error)
         self.assertIn("must be an integer", error.message)
 
+    def test_validate_timestamp_examples_are_concrete_current_epochs(self):
+        """The example in an error is a copy-pasteable epoch near now, never a '<placeholder>'."""
+        for error in (
+            TimeValidator.validate_timestamp(None, "f", required=True),
+            TimeValidator.validate_timestamp("x", "f"),
+        ):
+            self.assertTrue(error.example.isdigit(), error.example)
+            self.assertLess(abs(int(error.example) - utc_now_ms()), 10_000)
+            self.assertNotIn("<", error.example)
+
     def test_validate_timestamp_too_old(self):
         """Test timestamp validation with timestamp before Jan 1, 2020"""
         old_timestamp = 1000000000000  # Year 2001
@@ -173,41 +185,35 @@ class TestTimeValidator(unittest.TestCase):
         self.assertIsNotNone(error)
         self.assertIn("too far in the past", error.message)
 
-    @patch('src.core.validation.datetime')
-    def test_validate_timestamp_in_future(self, mock_datetime):
+    @patch('src.core.validation.utc_now_ms')
+    def test_validate_timestamp_in_future(self, mock_utc_now_ms):
         """Test timestamp validation with future timestamp"""
-        # Mock current time
         mock_now = datetime(2026, 4, 8, 5, 0, 0)
-        mock_datetime.now.return_value = mock_now
-
         current_time_ms = int(mock_now.timestamp() * 1000)
+        mock_utc_now_ms.return_value = current_time_ms
         future_timestamp = current_time_ms + 120000  # 2 minutes in future
 
         error = TimeValidator.validate_timestamp(future_timestamp, "test_field")
         self.assertIsNotNone(error)
         self.assertIn("cannot be in the future", error.message)
 
-    @patch('src.core.validation.datetime')
-    def test_validate_timestamp_valid(self, mock_datetime):
+    @patch('src.core.validation.utc_now_ms')
+    def test_validate_timestamp_valid(self, mock_utc_now_ms):
         """Test timestamp validation with valid timestamp"""
-        # Mock current time
         mock_now = datetime(2026, 4, 8, 5, 0, 0)
-        mock_datetime.now.return_value = mock_now
-
         current_time_ms = int(mock_now.timestamp() * 1000)
+        mock_utc_now_ms.return_value = current_time_ms
         valid_timestamp = current_time_ms - 86400000  # Yesterday
 
         error = TimeValidator.validate_timestamp(valid_timestamp, "test_field")
         self.assertIsNone(error)
 
-    @patch('src.core.validation.datetime')
-    def test_validate_timestamp_with_clock_skew(self, mock_datetime):
+    @patch('src.core.validation.utc_now_ms')
+    def test_validate_timestamp_with_clock_skew(self, mock_utc_now_ms):
         """Test timestamp validation allows 1 minute clock skew"""
-        # Mock current time
         mock_now = datetime(2026, 4, 8, 5, 0, 0)
-        mock_datetime.now.return_value = mock_now
-
         current_time_ms = int(mock_now.timestamp() * 1000)
+        mock_utc_now_ms.return_value = current_time_ms
         # 30 seconds in future (within 1 minute skew allowance)
         timestamp_with_skew = current_time_ms + 30000
 
@@ -316,38 +322,35 @@ class TestTimeValidator(unittest.TestCase):
         result = TimeValidator.validate_time_parameters(time_range="last 24 hours")
         self.assertTrue(result.is_valid())
 
-    @patch('src.core.validation.datetime')
-    def test_validate_time_parameters_with_from_time(self, mock_datetime):
+    @patch('src.core.validation.utc_now_ms')
+    def test_validate_time_parameters_with_from_time(self, mock_utc_now_ms):
         """Test time parameters validation with from_time"""
         mock_now = datetime(2026, 4, 8, 5, 0, 0)
-        mock_datetime.now.return_value = mock_now
-
         current_time_ms = int(mock_now.timestamp() * 1000)
+        mock_utc_now_ms.return_value = current_time_ms
         from_time = current_time_ms - 86400000  # Yesterday
 
         result = TimeValidator.validate_time_parameters(from_time=from_time)
         self.assertTrue(result.is_valid())
 
-    @patch('src.core.validation.datetime')
-    def test_validate_time_parameters_with_both_timestamps(self, mock_datetime):
+    @patch('src.core.validation.utc_now_ms')
+    def test_validate_time_parameters_with_both_timestamps(self, mock_utc_now_ms):
         """Test time parameters validation with both timestamps"""
         mock_now = datetime(2026, 4, 8, 5, 0, 0)
-        mock_datetime.now.return_value = mock_now
-
         current_time_ms = int(mock_now.timestamp() * 1000)
+        mock_utc_now_ms.return_value = current_time_ms
         from_time = current_time_ms - 86400000  # Yesterday
         to_time = current_time_ms
 
         result = TimeValidator.validate_time_parameters(from_time=from_time, to_time=to_time)
         self.assertTrue(result.is_valid())
 
-    @patch('src.core.validation.datetime')
-    def test_validate_time_parameters_from_after_to(self, mock_datetime):
+    @patch('src.core.validation.utc_now_ms')
+    def test_validate_time_parameters_from_after_to(self, mock_utc_now_ms):
         """Test time parameters validation when from_time is after to_time"""
         mock_now = datetime(2026, 4, 8, 5, 0, 0)
-        mock_datetime.now.return_value = mock_now
-
         current_time_ms = int(mock_now.timestamp() * 1000)
+        mock_utc_now_ms.return_value = current_time_ms
         from_time = current_time_ms
         to_time = current_time_ms - 86400000  # Yesterday
 
@@ -355,13 +358,12 @@ class TestTimeValidator(unittest.TestCase):
         self.assertFalse(result.is_valid())
         self.assertTrue(any("must be before" in error.message for error in result.errors))
 
-    @patch('src.core.validation.datetime')
-    def test_validate_time_parameters_range_too_large(self, mock_datetime):
+    @patch('src.core.validation.utc_now_ms')
+    def test_validate_time_parameters_range_too_large(self, mock_utc_now_ms):
         """Test time parameters validation with range exceeding 90 days"""
         mock_now = datetime(2026, 4, 8, 5, 0, 0)
-        mock_datetime.now.return_value = mock_now
-
         current_time_ms = int(mock_now.timestamp() * 1000)
+        mock_utc_now_ms.return_value = current_time_ms
         from_time = current_time_ms - (100 * 24 * 60 * 60 * 1000)  # 100 days ago
         to_time = current_time_ms
 
@@ -745,6 +747,13 @@ class TestStructureValidatorTimeFrame(unittest.TestCase):
         result = StructureValidator.validate_time_frame(3_600_000)
         self.assertIsNotNone(result)
         self.assertTrue(result["elicitation_needed"])
+
+    def test_not_a_dict_message_has_a_concrete_epoch_example(self):
+        message = StructureValidator.validate_time_frame(3_600_000)["message"]
+        self.assertNotIn("<unix_timestamp_milliseconds>", message)
+        example = re.search(r'"to": (\d+)', message)
+        self.assertIsNotNone(example, message)
+        self.assertLess(abs(int(example.group(1)) - utc_now_ms()), 10_000)
 
     def test_missing_window_size_is_ok(self):
         """windowSize is optional — dict without it should pass."""

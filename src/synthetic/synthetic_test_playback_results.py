@@ -152,7 +152,6 @@ class SyntheticTestPlaybackResultsMCPTools(BaseInstanaClient):
                             "direction": "DESC"
                         },
                         "timeFrame": {
-                            "to": 0,
                             "windowSize": 144000000
                         }
                     }
@@ -236,7 +235,6 @@ class SyntheticTestPlaybackResultsMCPTools(BaseInstanaClient):
                             "direction": "DESC"
                         },
                         "timeFrame": {
-                            "to": 0,
                             "windowSize": 144000000
                         },
                         "tagFilterExpression": {
@@ -339,7 +337,6 @@ class SyntheticTestPlaybackResultsMCPTools(BaseInstanaClient):
                             "direction": "DESC"
                         },
                         "timeFrame": {
-                            "to": 0,
                             "windowSize": 144000000
                         },
                         "tagFilterExpression": {
@@ -428,7 +425,6 @@ class SyntheticTestPlaybackResultsMCPTools(BaseInstanaClient):
                 Example:
                     {
                         "timeFrame": {
-                            "to": null,
                             "windowSize": 300000
                         },
                         "pagination": {
@@ -521,7 +517,6 @@ class SyntheticTestPlaybackResultsMCPTools(BaseInstanaClient):
                             "logicalOperator": "AND"
                         },
                         "timeFrame": {
-                            "to": 0,
                             "windowSize": 1800000
                         },
                         "pagination": {

@@ -9,6 +9,8 @@ import logging
 import unittest
 from unittest.mock import MagicMock, patch
 
+from src.core.timestamp_utils import utc_now_ms
+
 
 # Mock the with_header_auth decorator before importing the router
 def mock_with_header_auth(func):
@@ -22,6 +24,8 @@ logging.getLogger().addHandler(logging.NullHandler())
 with patch('src.core.utils.with_header_auth', mock_with_header_auth):
     from src.router.slo_smart_router_tool import SLOSmartRouterMCPTool
 
+
+_ABSENT = object()
 
 class TestSLOSmartRouterTool(unittest.TestCase):
     """Test cases for SLO Smart Router Tool."""
@@ -236,23 +240,82 @@ class TestSLOSmartRouterTool(unittest.TestCase):
 
         self.mock_report_client.get_slo_report = mock_get_report
 
-        # Mock the timestamp conversion to avoid elicitation
-        with patch('src.router.slo_smart_router_tool.convert_datetime_param_with_required_timezone') as mock_convert:
-            # Return that no conversion is needed (already a timestamp)
-            mock_convert.return_value = {"converted": False}
-
-            result = asyncio.run(self.router.manage_slo(
-                resource_type="report",
-                operation="get",
-                params={
-                    "slo_id": "slo-123",
-                    "var_from": "1609459200000",  # Valid timestamp
-                    "to": "1612137600000"
-                }
-            ))
+        result = asyncio.run(self.router.manage_slo(
+            resource_type="report",
+            operation="get",
+            params={
+                "slo_id": "slo-123",
+                "var_from": 1609459200000,  # Unix ms timestamp
+                "to": 1612137600000
+            }
+        ))
 
         self.assertIn("results", result)
         self.assertEqual(result["resource_type"], "report")
+
+    def _run_report(self, var_from, to):
+        captured = {}
+
+        async def mock_get_report(*args, **kwargs):
+            captured.update(kwargs)
+            return {"sli": 0.95}
+
+        self.mock_report_client.get_slo_report = mock_get_report
+        result = asyncio.run(self.router.manage_slo(
+            resource_type="report", operation="get",
+            params={"slo_id": "slo-123", "var_from": var_from, "to": to}
+        ))
+        return result, captured
+
+    def test_report_digit_string_epochs_are_accepted(self):
+        """The report client takes strings; a digit string must not be rejected as a bad datetime."""
+        result, captured = self._run_report("1773151200000", "1773154800000")
+        self.assertIn("results", result)
+        self.assertEqual(captured["var_from"], "1773151200000")
+        self.assertEqual(captured["to"], "1773154800000")
+
+    def test_report_rejects_zero_negative_and_seconds_epochs(self):
+        for bad in ("0", 0, "-5", "1773151200", 1773151200):
+            for field in ("var_from", "to"):
+                with self.subTest(value=bad, field=field):
+                    args = {"var_from": 1773151200000, "to": 1773154800000, field: bad}
+                    result, captured = self._run_report(args["var_from"], args["to"])
+                    self.assertTrue("error" in result or result.get("elicitation_needed"))
+                    self.assertEqual(captured, {})
+
+    def test_report_relative_and_iso_values_are_converted_to_strings(self):
+        result, captured = self._run_report("2 days ago", "now")
+        self.assertIn("results", result)
+        self.assertIsInstance(captured["var_from"], str)
+        self.assertIsInstance(captured["to"], str)
+        self.assertLess(int(captured["var_from"]), int(captured["to"]))
+
+        _, captured = self._run_report("2026-03-10T14:00:00.000Z", "2026-03-10T15:00:00+00:00")
+        self.assertEqual(captured["var_from"], "1773151200000")
+        self.assertEqual(captured["to"], "1773154800000")
+
+    def test_report_mixed_input_types_are_normalised_and_ordered(self):
+        """An int epoch and a datetime string give the same string types, and the order check sees both as ints."""
+        result, captured = self._run_report(1773151200000, "2026-03-10T15:00:00Z")
+        self.assertIn("results", result)
+        self.assertEqual(captured["var_from"], "1773151200000")
+        self.assertEqual(captured["to"], "1773154800000")
+
+        result, captured = self._run_report(1773154800000, "2026-03-10T14:00:00Z")
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertEqual(captured, {})
+
+    def test_report_invalid_time_is_reported_per_field(self):
+        result, _ = self._run_report("not a date", 1773154800000)
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertEqual(result["api_error"][0]["field"], "var_from")
+        result, _ = self._run_report(1773151200000, "not a date")
+        self.assertEqual(result["api_error"][0]["field"], "to")
+
+    def test_report_without_times_forwards_none(self):
+        _, captured = self._run_report(None, None)
+        self.assertIsNone(captured["var_from"])
+        self.assertIsNone(captured["to"])
 
     def test_report_get_missing_slo_id(self):
         """Test report get with missing slo_id."""
@@ -307,6 +370,36 @@ class TestSLOSmartRouterTool(unittest.TestCase):
         ))
 
         self.assertIn("results", result)
+
+    def test_alert_find_valid_on_date_string_converted(self):
+        """valid_on date strings are converted to ms epoch."""
+        captured = {}
+
+        async def mock_find(*args, **kwargs):
+            captured.update(kwargs)
+            return {"id": "alert-123"}
+
+        self.mock_alert_client.find_alert_config = mock_find
+
+        asyncio.run(self.router.manage_slo(
+            resource_type="alert",
+            operation="find",
+            params={"id": "alert-123", "valid_on": "1 Dec 2025, 3:00 PM|IST"}
+        ))
+
+        self.assertEqual(captured["valid_on"], 1764581400000)
+
+    def test_alert_find_valid_on_invalid_returns_elicitation(self):
+        """An unparseable valid_on is rejected before reaching the client."""
+        result = asyncio.run(self.router.manage_slo(
+            resource_type="alert",
+            operation="find",
+            params={"id": "alert-123", "valid_on": "garbage"}
+        ))
+
+        self.assertTrue(result.get("elicitation_needed"))
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertEqual(result["api_error"][0]["field"], "valid_on")
 
     def test_alert_find_missing_id(self):
         """Test alert find with missing id."""
@@ -678,6 +771,87 @@ class TestSLOSmartRouterTool(unittest.TestCase):
         # May trigger elicitation asking for timezone
         if result is not None:
             self.assertTrue(result.get("elicitation_needed") or "error" in result)
+
+
+class TestSLOCorrectionStartTime(unittest.TestCase):
+    """scheduling.startTime handling for correction create and update."""
+
+    def setUp(self):
+        TestSLOSmartRouterTool.setUp(self)
+        self.captured = {}
+
+        async def capture(*args, **kwargs):
+            self.captured["startTime"] = kwargs["payload"]["scheduling"].get("startTime", "ABSENT")
+            return {}
+
+        self.mock_correction_client.create_correction = capture
+        self.mock_correction_client.update_correction = capture
+
+    def _call(self, operation, start_time):
+        scheduling = {"duration": 1, "durationUnit": "hour"}
+        if start_time is not _ABSENT:
+            scheduling["startTime"] = start_time
+        params = {"payload": {"name": "Maintenance", "sloIds": ["slo-1"], "scheduling": scheduling}}
+        if operation == "update":
+            params["id"] = "corr-1"
+        return asyncio.run(self.router.manage_slo(
+            resource_type="correction", operation=operation, params=params))
+
+    def _each_op(self, start_time):
+        for operation in ("create", "update"):
+            self.captured.clear()
+            with self.subTest(operation=operation):
+                yield self._call(operation, start_time)
+
+    def test_millisecond_epoch_passes_through(self):
+        for result in self._each_op(1773131400000):
+            self.assertNotIn("error", result)
+            self.assertEqual(self.captured["startTime"], 1773131400000)
+
+    def test_zero_negative_and_seconds_epochs_are_rejected(self):
+        for bad in (0, 0.0, -5, 1773131400):
+            for result in self._each_op(bad):
+                self.assertIn("error", result)
+                self.assertEqual(result["resource_type"], "correction")
+                self.assertEqual(self.captured, {})
+
+    def test_seconds_epoch_error_names_the_unit(self):
+        result = self._call("create", 1773131400)
+        self.assertIn("seconds", result["error"])
+
+    def test_boolean_is_rejected(self):
+        for result in self._each_op(True):
+            self.assertIn("error", result)
+            self.assertEqual(self.captured, {})
+
+    def test_now_and_relative_values_resolve(self):
+        cases = (("now", 0), ("2 hours ago", 7_200_000), ("in 2 hours", -7_200_000), ("yesterday", 86_400_000))
+        for value, offset in cases:
+            for _ in self._each_op(value):
+                self.assertLess(abs(self.captured["startTime"] - (utc_now_ms() - offset)), 10_000)
+
+    def test_zone_and_iso_forms_resolve_to_the_same_instant(self):
+        values = ("10 March 2026, 2:00 PM IST", "2026-03-10 14:00:00|IST", "2026-03-10T08:30:00Z",
+                  "2026-03-10T08:30:00.000Z", "2026-03-10T14:00:00+05:30")
+        for value in values:
+            for _ in self._each_op(value):
+                self.assertEqual(self.captured["startTime"], 1773131400000)
+
+    def test_garbage_string_is_rejected(self):
+        for result in self._each_op("not a date"):
+            self.assertIn("error", result)
+            self.assertEqual(self.captured, {})
+
+    def test_update_without_start_time_is_left_alone(self):
+        result = self._call("update", _ABSENT)
+        self.assertNotIn("error", result)
+        self.assertEqual(self.captured["startTime"], "ABSENT")
+
+    def test_create_without_start_time_asks_for_it(self):
+        result = self._call("create", _ABSENT)
+        self.assertTrue(result["elicitation_needed"])
+        self.assertEqual(result["missing_parameters"], ["startTime"])
+        self.assertEqual(self.captured, {})
 
 
 if __name__ == "__main__":

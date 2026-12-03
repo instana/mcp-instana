@@ -9,6 +9,8 @@ import sys
 import unittest
 from unittest.mock import MagicMock
 
+from src.core.timestamp_utils import utc_now_ms
+
 
 class NullHandler(logging.Handler):
     def emit(self, record):
@@ -75,6 +77,9 @@ class TestGetSessionBeacons(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.get("elicitation_needed"))
         params = [p["name"] for p in result["missing_parameters"]]
         self.assertIn("timestamp", params)
+        example = next(p for p in result["missing_parameters"] if p["name"] == "timestamp")["examples"][0]
+        self.assertIsInstance(example, int)
+        self.assertLess(abs(example - utc_now_ms()), 10_000)
 
     async def test_elicitate_both_required_params_missing(self):
         result = await self.client.get_session_beacons(

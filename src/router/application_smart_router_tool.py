@@ -13,8 +13,10 @@ from mcp.types import ToolAnnotations
 
 from src.core.pagination import apply_navigation, page_kwargs, paginate, stable_sort_key
 from src.core.timestamp_utils import (
+    DEFAULT_TIMEZONE,
     convert_datetime_param,
     convert_nested_datetime_param,
+    utc_now_ms,
 )
 from src.core.utils import BaseInstanaClient, register_as_tool
 
@@ -104,7 +106,7 @@ METRICS (resource_type="metrics"):
     Operators: EQUALS, NOT_EQUAL, CONTAINS, NOT_CONTAIN, STARTS_WITH, ENDS_WITH, GREATER_THAN, GREATER_OR_EQUAL_THAN, LESS_THAN, LESS_OR_EQUAL_THAN, NOT_EMPTY, IS_EMPTY
 
     time_frame: {"to": <timestamp_or_datetime>, "windowSize": <milliseconds>}
-        - to: Unix timestamp (ms) OR datetime string (e.g., "19 March 2026, 2:47 PM|IST")
+        - to: Unix timestamp (ms) OR datetime string — see "Time parameters" section below for format rules.
         - windowSize: Duration in milliseconds (default: 3600000 = 1 hour)
         - CRITICAL: Never pass "to": 0. Zero is Unix epoch (1970-01-01) and returns no data.
           Omit "to" entirely when the user means "now", as "to" is OPTIONAL — the API defaults to the current time.
@@ -196,7 +198,7 @@ ANALYZE (resource_type="analyze"):
     operations: get_all_traces, get_trace_details, get_trace_groups
 
     time_frame: {"to": <timestamp_or_datetime>, "windowSize": <milliseconds>}
-        - to: Unix timestamp in milliseconds OR datetime string (e.g., "19 March 2026, 2:47 PM|IST")
+        - to: Unix timestamp in milliseconds OR datetime string — see "Time parameters" section below for format rules.
         - If timezone not specified in datetime string, defaults to UTC
         - windowSize: Duration in milliseconds (default: 3600000 = 1 hour)
         - CRITICAL: Never pass "to": 0. Zero is Unix epoch (1970-01-01) and returns no data.
@@ -204,7 +206,7 @@ ANALYZE (resource_type="analyze"):
 
     get_all_traces - params: {payload}
         payload: {timeFrame, includeInternal, includeSynthetic, tagFilterExpression, pagination, order}
-        timeFrame.to: Unix timestamp (ms) OR datetime string with timezone
+        timeFrame.to: Unix timestamp (ms) OR datetime string — see "Time parameters" section below for format rules.
 
     get_trace_details - params: {id, retrievalSize, offset, ingestionTime}
         Returns: items, itemCount, canLoadMore, cursor for pagination
@@ -219,6 +221,13 @@ ANALYZE (resource_type="analyze"):
         CRITICAL: The "calls" metric is NOT supported for trace operations. Use "traces" or other trace-specific metrics.
         Use get_metric_catalog first to look up valid metric names and aggregations as described in the critical workflow.
 
+Time parameters:
+    - Relative window (preferred): pass only time_frame/timeFrame {"windowSize": <milliseconds>} and omit "to"; the server uses the current time.
+    - Relative to now (for any absolute-time parameter): "now", "yesterday", "<N> seconds|minutes|hours|days|weeks ago" or "in <N> seconds|minutes|hours|days|weeks" (for example "2 days ago", "in 2 hours"). The server resolves these from its own UTC clock, so use them instead of computing a timestamp yourself.
+    - Absolute time (only when the user gave one): <unix_timestamp_milliseconds>, "YYYY-MM-DDTHH:mm:ssZ" or "YYYY-MM-DD HH:mm:ss|UTC". A datetime string without a zone is read as UTC. If the user named a timezone (e.g. IST), keep their local time and append that zone after "|" (e.g. "YYYY-MM-DD HH:mm:ss|IST") instead of converting to UTC yourself.
+    - Never guess or invent the current date or time.
+    - If the user provides a date without a year (e.g. "26 Oct 9 am IST"), pass it as-is without adding a year (e.g. "26 October, 9:00 AM|IST"). The server will automatically substitute the current year.
+
 Args:
     resource_type: "metrics", "alert_config", "global_alert_config", "settings", "catalog", "resources", or "analyze"
     operation: Specific operation for the resource type
@@ -231,33 +240,33 @@ Returns:
 Examples:
     # CATALOG operations
     resource_type="catalog", operation="get_metric_catalog"
-    resource_type="catalog", operation="get_tag_catalog", params={"use_case": "GROUPING", "data_source": "CALLS", "var_from": 1710658800000}
+    resource_type="catalog", operation="get_tag_catalog", params={"use_case": "GROUPING", "data_source": "CALLS", "var_from": <unix_timestamp_milliseconds>}
 
     # METRICS operations
-    resource_type="metrics", operation="get_grouped_calls_metrics", params={"metrics": [{"metric": "calls", "aggregation": "SUM"}, {"metric": "latency", "aggregation": "MEAN"}], "tag_filter_expression": {"type": "TAG_FILTER", "name": "application.name", "operator": "EQUALS", "entity": "DESTINATION", "value": "All Services"}, "group": {"groupbyTag": "service.name", "groupbyTagEntity": "DESTINATION"}, "time_frame": {"to": 1710658800000, "windowSize": 3600000}, "order": {"by": "calls", "direction": "DESC"}, "pagination": {"page": 1, "pageSize": 50}, "include_internal": False, "include_synthetic": False}
+    resource_type="metrics", operation="get_grouped_calls_metrics", params={"metrics": [{"metric": "calls", "aggregation": "SUM"}, {"metric": "latency", "aggregation": "MEAN"}], "tag_filter_expression": {"type": "TAG_FILTER", "name": "application.name", "operator": "EQUALS", "entity": "DESTINATION", "value": "All Services"}, "group": {"groupbyTag": "service.name", "groupbyTagEntity": "DESTINATION"}, "time_frame": {"windowSize": 3600000}, "order": {"by": "calls", "direction": "DESC"}, "pagination": {"page": 1, "pageSize": 50}, "include_internal": False, "include_synthetic": False}
 
     # ALERT_CONFIG operations
     resource_type="alert_config", operation="find_active", params={"application_name": "All Services", "alert_ids": ["alert-1", "alert-2"]}
     resource_type="alert_config", operation="find_versions", params={"application_id": "app-123", "id": "alert-456"}
-    resource_type="alert_config", operation="find", params={"application_id": "app-123", "id": "alert-456", "valid_on": 1710658800000}
+    resource_type="alert_config", operation="find", params={"application_id": "app-123", "id": "alert-456", "valid_on": "YYYY-MM-DD HH:mm:ss|UTC"}
     resource_type="alert_config", operation="create", params={"application_id": "app-123", "payload": {"name": "High Error Rate", "severity": 5}}
     resource_type="alert_config", operation="update", params={"application_id": "app-123", "id": "alert-456", "payload": {"name": "Updated Alert"}}
     resource_type="alert_config", operation="delete", params={"application_id": "app-123", "id": "alert-456"}
     resource_type="alert_config", operation="enable", params={"application_id": "app-123", "id": "alert-456"}
     resource_type="alert_config", operation="disable", params={"application_id": "app-123", "id": "alert-456"}
-    resource_type="alert_config", operation="restore", params={"application_id": "app-123", "id": "alert-456", "created": 1710658800000}
+    resource_type="alert_config", operation="restore", params={"application_id": "app-123", "id": "alert-456", "created": <unix_timestamp_milliseconds>}
     resource_type="alert_config", operation="update_baseline", params={"application_id": "app-123", "id": "alert-456"}
 
     # GLOBAL_ALERT_CONFIG operations
     resource_type="global_alert_config", operation="find_active", params={"application_name": "All Services"}
     resource_type="global_alert_config", operation="find_versions", params={"application_id": "app-123", "id": "alert-789"}
-    resource_type="global_alert_config", operation="find", params={"application_id": "app-123", "id": "alert-789", "valid_on": 1710658800000}
+    resource_type="global_alert_config", operation="find", params={"application_id": "app-123", "id": "alert-789", "valid_on": "YYYY-MM-DD HH:mm:ss|UTC"}
     resource_type="global_alert_config", operation="create", params={"application_id": "app-123", "payload": {"name": "Global Alert"}}
     resource_type="global_alert_config", operation="update", params={"application_id": "app-123", "id": "alert-789", "payload": {"name": "Updated Global Alert"}}
     resource_type="global_alert_config", operation="delete", params={"application_id": "app-123", "id": "alert-789"}
     resource_type="global_alert_config", operation="enable", params={"application_id": "app-123", "id": "alert-789"}
     resource_type="global_alert_config", operation="disable", params={"application_id": "app-123", "id": "alert-789"}
-    resource_type="global_alert_config", operation="restore", params={"application_id": "app-123", "id": "alert-789", "created": 1710658800000}
+    resource_type="global_alert_config", operation="restore", params={"application_id": "app-123", "id": "alert-789", "created": <unix_timestamp_milliseconds>}
 
     # SETTINGS operations
     resource_type="settings", operation="get_all", params={"resource_subtype": "application"}
@@ -274,8 +283,8 @@ Examples:
 
     # ANALYZE operations
     resource_type="analyze", operation="get_all_traces", params={"payload": {"timeFrame": {"windowSize": 3600000}, "includeInternal": True, "includeSynthetic": False, "pagination": {"retrievalSize": 200}}}
-    resource_type="analyze", operation="get_trace_details", params={"id": "trace-123", "retrievalSize": 100, "offset": 0, "ingestionTime": 1725519793}
-    resource_type="analyze", operation="get_trace_groups", params={"payload": {"group": {"groupbyTag": "trace.service.name", "groupbyTagEntity": "DESTINATION"},  "includeInternal": True, "includeSynthetic": False, "metrics": [{"metric": "traces", "aggregation": "SUM"}], "timeFrame": {"to": 1710658800000, "windowSize": 3600000}}}"""
+    resource_type="analyze", operation="get_trace_details", params={"id": "trace-123", "retrievalSize": 100, "offset": 0, "ingestionTime": <unix_timestamp_seconds>}
+    resource_type="analyze", operation="get_trace_groups", params={"payload": {"group": {"groupbyTag": "trace.service.name", "groupbyTagEntity": "DESTINATION"},  "includeInternal": True, "includeSynthetic": False, "metrics": [{"metric": "traces", "aggregation": "SUM"}], "timeFrame": {"windowSize": 3600000}}}"""
     )
     async def manage_applications(
         self,
@@ -355,15 +364,10 @@ Examples:
         ctx
     ) -> Dict[str, Any]:
         """Handle application metrics queries."""
-        # Guard: "to": 0 means Unix epoch (1970), not "now". Strip it so the
-        # API defaults to the current server time, which is the correct behaviour
-        # when the user asks for a relative window like "last 1 hour".
-        if isinstance(params.get("time_frame"), dict) and params["time_frame"].get("to") == 0:
-            del params["time_frame"]["to"]
-
         # Convert datetime string for time_frame.to if provided
+        # (convert_nested_datetime_param drops "to": 0 automatically)
         conversion_result = convert_nested_datetime_param(
-            params, "time_frame", "to", default_timezone="UTC"
+            params, "time_frame", "to", default_timezone=DEFAULT_TIMEZONE
         )
         if "error" in conversion_result:
             return {
@@ -448,6 +452,12 @@ Examples:
         created = params.get("created")
         payload = params.get("payload")
 
+        if operation == "find":
+            valid_on_conversion = convert_datetime_param(valid_on, "valid_on")
+            if "error" in valid_on_conversion:
+                return self._invalid_valid_on_error(valid_on_conversion["error"])
+            valid_on = valid_on_conversion["value"]
+
         # If application_name is provided but not application_id, resolve it
         if application_name and not application_id:
             logger.info(f"Resolving application name '{application_name}' to application ID")
@@ -483,6 +493,15 @@ Examples:
             "application_name": application_name,
             "application_id": application_id,
             "results": result
+        }
+
+    @staticmethod
+    def _invalid_valid_on_error(message: str) -> Dict[str, Any]:
+        return {
+            "elicitation_needed": True,
+            "reason": "invalid_time_params",
+            "api_error": [{"field": "valid_on", "issue": message}],
+            "message": message,
         }
 
     async def _handle_global_alert_config(
@@ -524,6 +543,12 @@ Examples:
         valid_on = params.get("valid_on")
         created = params.get("created")
         payload = params.get("payload")
+
+        if operation == "find":
+            valid_on_conversion = convert_datetime_param(valid_on, "valid_on")
+            if "error" in valid_on_conversion:
+                return self._invalid_valid_on_error(valid_on_conversion["error"])
+            valid_on = valid_on_conversion["value"]
 
         # If application_name is provided but not application_id, resolve it
         if application_name and not application_id:
@@ -732,12 +757,10 @@ Examples:
             Dictionary with application_id or error
         """
         try:
-            from datetime import datetime
-
             logger.info(f"Resolving application name '{application_name}' to application ID using Application Resources API")
 
             # Set time range (last hour)
-            to_time = int(datetime.now().timestamp() * 1000)
+            to_time = utc_now_ms()
             window_size = 60 * 60 * 1000  # 1 hour
 
             # Use the app_resources_client to get applications
@@ -801,13 +824,9 @@ Examples:
         if isinstance(payload, dict):
             time_frame = payload.get("timeFrame")
             if isinstance(time_frame, dict):
-                # Guard: "to": 0 means Unix epoch (1970), not "now". Strip it so the
-                # API defaults to the current server time, which is the correct behaviour
-                # when the user asks for a relative window like "last 1 hour".
-                if time_frame.get("to") == 0:
-                    del time_frame["to"]
+                # convert_nested_datetime_param drops "to": 0 automatically
                 conversion_result = convert_nested_datetime_param(
-                    payload, "timeFrame", "to", default_timezone="UTC"
+                    payload, "timeFrame", "to", default_timezone=DEFAULT_TIMEZONE
                 )
                 if "error" in conversion_result:
                     return {"error": conversion_result["error"], "operation": operation, "resource_type": "analyze"}
@@ -818,7 +837,7 @@ Examples:
             conversion_result = convert_datetime_param(
                 params["ingestionTime"],
                 "ingestionTime",
-                default_timezone="UTC",
+                default_timezone=DEFAULT_TIMEZONE,
                 output_unit="seconds"
             )
             if "error" in conversion_result:
@@ -891,6 +910,23 @@ Examples:
         use_case = params.get("use_case")
         data_source = params.get("data_source")
         var_from = params.get("var_from")
+
+        # 0 / "" mean "not supplied" (0 would be 1970-01-01): fall back to the tool's default lookback.
+        # Anything else may be a datetime string ("now", "2 days ago", "...|IST"), so convert it.
+        if var_from in (0, ""):
+            var_from = None
+        elif var_from is not None:
+            conversion_result = convert_datetime_param(
+                var_from, "var_from", default_timezone=DEFAULT_TIMEZONE
+            )
+            if "error" in conversion_result:
+                return {
+                    "elicitation_needed": True,
+                    "reason": "invalid_time_params",
+                    "api_error": [{"field": "var_from", "issue": conversion_result["error"]}],
+                    "message": conversion_result["error"],
+                }
+            var_from = conversion_result["value"]
 
         # Route to the appropriate catalog method
         if operation == "get_tag_catalog":

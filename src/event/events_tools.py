@@ -10,7 +10,6 @@ import functools
 import json
 import logging
 import re
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 
 import anyio
@@ -27,6 +26,7 @@ except ImportError:
 
 from mcp.types import ToolAnnotations
 
+from src.core.timestamp_utils import epoch_ms_to_utc, utc_now_ms
 from src.core.utils import (
     BaseInstanaClient,
     call_sdk_fn,
@@ -120,7 +120,7 @@ class AgentMonitoringEventsMCPTools(BaseInstanaClient):
                 f"window_size: {window_size_param}ms ({window_size_param/MS_PER_MINUTE:.1f} minutes)"
             )
             # For display purposes, calculate from/to times
-            current_time_ms = int(datetime.now().timestamp() * 1000)
+            current_time_ms = utc_now_ms()
             to_time = current_time_ms
             from_time = current_time_ms - window_size_param
         else:
@@ -222,7 +222,7 @@ class AgentMonitoringEventsMCPTools(BaseInstanaClient):
             Tuple of (from_time, to_time) in milliseconds
         """
         # Current time in milliseconds
-        current_time_ms = int(datetime.now().timestamp() * 1000)
+        current_time_ms = utc_now_ms()
 
         # Process natural language time range if provided
         if time_range:
@@ -291,7 +291,7 @@ class AgentMonitoringEventsMCPTools(BaseInstanaClient):
 
     def _calculate_age(self, start_ms: int) -> str:
         """Calculate human-readable age from start timestamp to now."""
-        current_time_ms = int(datetime.now().timestamp() * 1000)
+        current_time_ms = utc_now_ms()
         age_ms = current_time_ms - start_ms
         age_seconds = age_ms / 1000
 
@@ -692,8 +692,8 @@ class AgentMonitoringEventsMCPTools(BaseInstanaClient):
             from_time = time_params["from_time"]
             to_time = time_params["to_time"]
 
-            from_date = datetime.fromtimestamp(from_time/1000).strftime('%Y-%m-%d %H:%M:%S')
-            to_date = datetime.fromtimestamp(to_time/1000).strftime('%Y-%m-%d %H:%M:%S')
+            from_date = epoch_ms_to_utc(from_time).strftime('%Y-%m-%d %H:%M:%S UTC')
+            to_date = epoch_ms_to_utc(to_time).strftime('%Y-%m-%d %H:%M:%S UTC')
 
             logger.debug(
                 f"[get_kubernetes_info_events] Time range: {from_date} to {to_date}, "
@@ -873,8 +873,8 @@ class AgentMonitoringEventsMCPTools(BaseInstanaClient):
             from_time = time_params["from_time"]
             to_time = time_params["to_time"]
 
-            from_date = datetime.fromtimestamp(from_time/1000).strftime('%Y-%m-%d %H:%M:%S')
-            to_date = datetime.fromtimestamp(to_time/1000).strftime('%Y-%m-%d %H:%M:%S')
+            from_date = epoch_ms_to_utc(from_time).strftime('%Y-%m-%d %H:%M:%S UTC')
+            to_date = epoch_ms_to_utc(to_time).strftime('%Y-%m-%d %H:%M:%S UTC')
 
             try:
                 result = await sdk_call_with_keepalive(

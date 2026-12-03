@@ -550,7 +550,7 @@ Disable the Infrastructure Smart Alert "K8-cpu-alert-high"
 ```
 
 ```
-Restore Infrastructure Smart Alert "K8-cpu-alert-high" to the version created at 1710658800000
+Restore Infrastructure Smart Alert "K8-cpu-alert-high" to the version created at <unix_timestamp_milliseconds>
 ```
 
 ---
@@ -761,7 +761,7 @@ Show me all active alert configurations for website ID "website-abc123"
 ```
 
 ```
-Get alert configuration details for alert ID "alert-123" valid on timestamp 1742349976000
+Get alert configuration details for alert ID "alert-123" valid on timestamp <unix_timestamp_milliseconds>
 ```
 
 ```
@@ -1430,7 +1430,7 @@ Disable the Synthetic Smart Alert with ID "alert-123"
 ```
 
 ```
-Restore Synthetic Smart Alert "alert-123" to the version created at 1710658800000
+Restore Synthetic Smart Alert "alert-123" to the version created at <unix_timestamp_milliseconds>
 ```
 
 ---
@@ -1582,10 +1582,24 @@ Show the configuration for the "Production Alerts Webhook" channel
 
 The MCP server supports flexible time range formats:
 
-1. **Unix timestamps** (milliseconds): `1742369820000`
-2. **Natural language**: `"last 24 hours"`, `"last 2 days"`, `"last 1 hour"`
-3. **Datetime with timezone**: `"19 March 2026, 2:47 PM|IST"`, `"20 March 2026, 10:00 AM|UTC"`
-4. **Datetime without timezone** (defaults to UTC): `"19 March 2026, 2:47 PM"`
+1. **Unix timestamps** (milliseconds): `<unix_timestamp_milliseconds>`
+2. **Natural language** (events tools only): `"last 24 hours"`, `"last 2 days"`, `"last 1 hour"`
+3. **Datetime with timezone**: `"YYYY-MM-DD HH:mm:ss|IST"`, `"YYYY-MM-DD HH:mm:ss|UTC"`, or an IANA name such as `"YYYY-MM-DD HH:mm:ss|Asia/Kolkata"` (IANA names are case-insensitive)
+4. **Datetime without timezone** (defaults to UTC): `"YYYY-MM-DD HH:mm:ss"`
+5. **Relative past times** (anchored to the server's UTC clock): `"yesterday"` (24 hours ago), `"30 minutes ago"`, `"2 days ago"`, `"1 week ago"` (units: seconds, minutes, hours, days, weeks)
+
+#### Supported timezone abbreviations
+
+Abbreviations are case-insensitive. Any IANA timezone name is also accepted. A datetime in a DST gap or overlap (for example 2:30 AM on a spring-forward day) is rejected as ambiguous.
+
+| Kind | Abbreviations | Behaviour |
+|------|---------------|-----------|
+| UTC | `UTC`, `GMT` | UTC+0 |
+| Regional, follows DST | `ET`, `CT`, `MT`, `PT`, `CET`, `EET`, `WET`, `AET` (Sydney), `NZT` (Auckland) | Offset changes with daylight saving |
+| Fixed offset | `EST`, `EDT`, `CST`, `CDT`, `MST`, `MDT`, `PST`, `PDT`, `AKST`, `AKDT`, `HST`, `WEST`, `CEST`, `EEST`, `AWST`, `AEST`, `AEDT`, `NZST`, `NZDT` | Always the offset the name implies, for example `PST` is UTC-8 and `AEST` is UTC+10 all year |
+| No daylight saving | `IST`, `JST`, `KST`, `SGT`, `HKT`, `PKT`, `WIB`, `MSK`, `SAST`, `WAT`, `CAT`, `EAT` | Fixed local offset |
+
+Use `ET`/`PT` or an IANA name when you want the offset to follow daylight saving. `BST` is not supported because it is ambiguous (British Summer Time, Bangladesh, Bougainville); use `Europe/London`.
 
 ### Error Handling and Troubleshooting
 - **Authentication Errors**: Verify API token permissions and expiration

@@ -10,6 +10,8 @@ import logging
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from src.core.timestamp_utils import utc_now_ms
+
 # Suppress noisy log output during test runs
 logging.getLogger().addHandler(logging.NullHandler())
 
@@ -393,6 +395,32 @@ class TestSyntheticSmartRouterMCPTool(unittest.TestCase):
             params={"testid": "t1", "testresultid": "r1"},
         ))
         self.assertEqual(result["operation"], "get_synthetic_result_metadata")
+
+    def test_test_playback_start_time_string_converted_to_ms(self):
+        captured = {}
+
+        async def mock_execute(*args, **kwargs):
+            captured.update(kwargs["params"])
+            return {}
+        self.mock_playback.execute_playback_operation = mock_execute
+
+        asyncio.run(self.router.manage_synthetics(
+            resource_type="test_playback",
+            operation="get_synthetic_result_metadata",
+            params={"testid": "t1", "testresultid": "r1", "start_time": "1 Dec 2026, 3:00 PM|IST"},
+        ))
+        # 15:00 IST == 09:30 UTC
+        self.assertEqual(captured["start_time"], 1796117400000)
+
+    def test_test_playback_start_time_seconds_rejected(self):
+        result = asyncio.run(self.router.manage_synthetics(
+            resource_type="test_playback",
+            operation="get_synthetic_result_detail_data",
+            params={"testid": "t1", "testresultid": "r1", "detail_type": "HAR", "start_time": 1764583800},
+        ))
+        self.assertTrue(result["elicitation_needed"])
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertEqual(result["api_error"][0]["field"], "start_time")
 
     def test_test_playback_get_synthetic_result_detail_data(self):
         async def mock_execute(*args, **kwargs):
@@ -874,14 +902,31 @@ class TestSyntheticSmartRouterMCPTool(unittest.TestCase):
         self.assertEqual(result["resource_type"], "alert")
         self.assertEqual(captured.get("valid_on"), 1710658800000)
 
-    def test_alert_coercion_invalid_string_returns_error(self):
+    def test_alert_valid_on_invalid_string_returns_elicitation(self):
         result = asyncio.run(self.router.manage_synthetics(
             resource_type="alert",
             operation="find",
             params={"id": "alert-123", "valid_on": "not-a-number"},
         ))
         self.assertNotIn("results", result)
-        self.assertIn("'valid_on' must be an integer", result["error"])
+        self.assertTrue(result.get("elicitation_needed"))
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertEqual(result["api_error"][0]["field"], "valid_on")
+
+    def test_alert_valid_on_date_string_converted(self):
+        captured = {}
+
+        async def mock_find(id, valid_on, **kwargs):
+            captured["valid_on"] = valid_on
+            return {"id": id}
+        self.mock_alert.find_synthetic_alert_config = mock_find
+
+        asyncio.run(self.router.manage_synthetics(
+            resource_type="alert",
+            operation="find",
+            params={"id": "alert-123", "valid_on": "1 Dec 2025, 3:00 PM|IST"},
+        ))
+        self.assertEqual(captured.get("valid_on"), 1764581400000)
 
     def test_alert_payload_validation_elicitation_is_top_level(self):
         """An invalid_payload elicitation from the client must not be nested under 'results'."""
@@ -1044,6 +1089,110 @@ class TestCoerceInt(unittest.TestCase):
                 with self.assertRaises(ValueError) as ctx:
                     self.coerce(value, "page")
                 self.assertIn("'page' must be an integer", str(ctx.exception))
+
+
+class TestSyntheticTimeFrameHandling(unittest.TestCase):
+    """payload.timeFrame.to handling for the metrics and test_playback paths."""
+
+    PATHS = (
+        ("metrics", "get_metrics_result"),
+        ("test_playback", "get_synthetic_result"),
+        ("test_playback", "get_test_summary_list"),
+    )
+
+    def setUp(self):
+        self.router = SyntheticSmartRouterMCPTool.__new__(SyntheticSmartRouterMCPTool)
+        self.router.read_token = "test_token"
+        self.router.base_url = "https://test.instana.io"
+        self.router.synthetic_catalog_client = MagicMock()
+        self.router.synthetic_settings_client = MagicMock()
+        self.router.synthetic_alert_client = MagicMock()
+        self.router.synthetic_metrics_client = MagicMock()
+        self.router.synthetic_test_playback_client = MagicMock()
+        self.captured = {}
+
+        async def capture_metrics(*args, **kwargs):
+            self.captured["time_frame"] = kwargs["payload"].get("timeFrame")
+            return {}
+
+        async def capture_playback(*args, **kwargs):
+            self.captured["time_frame"] = kwargs["params"]["payload"].get("timeFrame")
+            return {}
+
+        self.router.synthetic_metrics_client.get_metrics_result = capture_metrics
+        self.router.synthetic_test_playback_client.execute_playback_operation = capture_playback
+
+    def _call(self, resource_type, operation, time_frame):
+        payload = {"metrics": [{"metric": "synthetic.metricsResponseTime", "aggregation": "MEAN"}]}
+        if time_frame is not None:
+            payload["timeFrame"] = time_frame
+        return asyncio.run(self.router.manage_synthetics(
+            resource_type=resource_type, operation=operation, params={"payload": payload}))
+
+    def _each_path(self, time_frame):
+        for resource_type, operation in self.PATHS:
+            self.captured.clear()
+            with self.subTest(path=f"{resource_type}/{operation}"):
+                yield self._call(resource_type, operation, time_frame)
+
+    def test_to_zero_is_dropped_not_forwarded(self):
+        for result in self._each_path({"to": 0, "windowSize": 3600000}):
+            self.assertFalse(result.get("elicitation_needed"))
+            self.assertEqual(self.captured["time_frame"], {"windowSize": 3600000})
+
+    def test_to_none_and_empty_string_are_dropped(self):
+        for empty in (None, ""):
+            for _ in self._each_path({"to": empty, "windowSize": 3600000}):
+                self.assertNotIn("to", self.captured["time_frame"])
+
+    def test_omitted_time_frame_is_left_alone(self):
+        for _ in self._each_path(None):
+            self.assertIsNone(self.captured["time_frame"])
+
+    def test_now_resolves_to_current_time(self):
+        for _ in self._each_path({"to": "now", "windowSize": 3600000}):
+            self.assertLess(abs(self.captured["time_frame"]["to"] - utc_now_ms()), 10_000)
+
+    def test_relative_ago_resolves_in_the_past(self):
+        for _ in self._each_path({"to": "3 hours ago", "windowSize": 3600000}):
+            self.assertLess(abs(self.captured["time_frame"]["to"] - (utc_now_ms() - 10_800_000)), 10_000)
+
+    def test_yesterday_resolves_in_the_past(self):
+        for _ in self._each_path({"to": "yesterday", "windowSize": 3600000}):
+            self.assertLess(abs(self.captured["time_frame"]["to"] - (utc_now_ms() - 86_400_000)), 10_000)
+
+    def test_inline_and_pipe_timezones_are_honoured(self):
+        for value in ("10 March 2026, 2:00 PM IST", "2026-03-10 14:00:00|IST"):
+            for _ in self._each_path({"to": value, "windowSize": 3600000}):
+                self.assertEqual(self.captured["time_frame"]["to"], 1773131400000)
+
+    def test_iso_forms_convert_to_the_same_instant(self):
+        for value in ("2026-03-10T08:30:00Z", "2026-03-10T08:30:00.000Z", "2026-03-10T14:00:00+05:30"):
+            for _ in self._each_path({"to": value, "windowSize": 3600000}):
+                self.assertEqual(self.captured["time_frame"]["to"], 1773131400000)
+
+    def test_valid_millisecond_epoch_passes_through(self):
+        for _ in self._each_path({"to": 1773131400000, "windowSize": 3600000}):
+            self.assertEqual(self.captured["time_frame"]["to"], 1773131400000)
+
+    def test_seconds_epoch_is_rejected_with_unit_hint(self):
+        for result in self._each_path({"to": 1773131400, "windowSize": 3600000}):
+            self.assertEqual(result["reason"], "invalid_time_params")
+            self.assertIn("seconds", result["message"])
+            self.assertEqual(result["api_error"][0]["field"], "payload.timeFrame.to")
+            self.assertNotIn("time_frame", self.captured)
+
+    def test_negative_and_garbage_values_are_rejected(self):
+        for bad in (-5, "not a date", "99999999999 days ago"):
+            for result in self._each_path({"to": bad, "windowSize": 3600000}):
+                self.assertEqual(result["reason"], "invalid_time_params")
+                self.assertNotIn("time_frame", self.captured)
+
+    def test_caller_payload_is_not_mutated(self):
+        payload = {"timeFrame": {"to": "now", "windowSize": 3600000}}
+        asyncio.run(self.router.manage_synthetics(
+            resource_type="metrics", operation="get_metrics_result", params={"payload": payload}))
+        self.assertEqual(payload["timeFrame"]["to"], "now")
 
 
 if __name__ == '__main__':

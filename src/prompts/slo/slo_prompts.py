@@ -46,8 +46,8 @@ class SLOPrompts:
           params={params_dict}
           → slo_id (required): {slo_id}
           → var_from (optional): {var_from or '(not specified — defaults to SLO window start)'}
-            Accepts Unix ms timestamp (e.g. 1741604400000) or human datetime with timezone
-            (e.g. "10 March 2026, 2:00 PM|IST"). Same format for "to".
+            Accepts Unix ms timestamp (<unix_timestamp_milliseconds>) or human datetime with timezone
+            (e.g. "YYYY-MM-DD HH:mm:ss|IST"). Same format for "to".
           → to (optional): {to or '(not specified — defaults to current time)'}
           → exclude_correction_id / include_correction_id (optional): omit if not specified.
 
@@ -300,7 +300,7 @@ class SLOPrompts:
         3. For each application SLO, generate the Post-Release Report:
            Call manage_slo, resource_type="report", operation="get",
            params={{"slo_id": "<slo_id>", "var_from": "<release_start_timestamp_or_formatted_date>"}}
-           → Accepted formats for var_from: Unix ms timestamp (e.g. 1772794460000) or datetime with timezone ("DD Month YYYY, HH:MM AM/PM|UTC").
+           → Accepted formats for var_from: Unix ms timestamp (<unix_timestamp_milliseconds>) or datetime with timezone ("YYYY-MM-DD HH:mm:ss|UTC").
            → Window Rule: If release is older than 7 days, cap the evaluation window to 7 days post-release.
            → Collect scalar metrics: SLI, totalErrorBudget, errorBudgetSpent, errorBurnRate (ignore raw chart series).
 
@@ -741,11 +741,13 @@ class SLOPrompts:
            manage_slo, resource_type="report", operation="get",
            params={{
              "slo_id": "<slo_id>",
-             "var_from": <current_time_ms - {window_ms}>
+             "var_from": "<unix_timestamp_milliseconds>"
            }}
-           → var_from is the window start as a Unix ms integer: subtract {window_ms} ms from the
-             current Unix time in milliseconds (e.g. if now = 1792030000000, pass 1792030000000 - {window_ms}).
-             The tool accepts epoch ms integers directly — do not convert to a string or date.
+           → var_from is the window start. Use a Unix ms timestamp or a datetime string with timezone
+             (e.g. "YYYY-MM-DD HH:mm:ss|UTC"). Do NOT compute timestamps yourself — never subtract
+             from a guessed "now". If the user asked for a relative window (e.g. "last 7 days"),
+             omit var_from to use the SLO's own rolling window, or ask the user for the explicit
+             start date.
            → Collect scalar metrics: sli, totalErrorBudget, errorBudgetSpent, errorBurnRate,
              violationDistribution, fromTimestamp, toTimestamp.
            → bucket_width = (toTimestamp - fromTimestamp) / count(keys in violationDistribution).

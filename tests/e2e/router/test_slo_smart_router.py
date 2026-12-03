@@ -193,14 +193,14 @@ class TestSLOSmartRouterE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    async def test_report_requires_timezone_on_var_from(self, router):
-        result = await router.manage_slo(
+    async def test_report_defaults_var_from_to_utc_when_no_timezone(self, router):
+        await router.manage_slo(
             resource_type="report",
             operation="get",
             params={"slo_id": "slo-1", "var_from": "10 March 2026, 2:00 PM"},
         )
-        assert result["missing_parameters"] == ["timezone"]
-        router.slo_report_client.get_slo_report.assert_not_called()
+        kwargs = router.slo_report_client.get_slo_report.call_args.kwargs
+        assert kwargs["var_from"] == "1773151200000"
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
@@ -232,8 +232,8 @@ class TestSLOSmartRouterE2E:
             params={"slo_id": "slo-1", "var_from": 1742369820000, "to": 1742373420000},
         )
         kwargs = router.slo_report_client.get_slo_report.call_args.kwargs
-        assert kwargs["var_from"] == 1742369820000
-        assert kwargs["to"] == 1742373420000
+        assert kwargs["var_from"] == "1742369820000"
+        assert kwargs["to"] == "1742373420000"
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
@@ -405,8 +405,8 @@ class TestSLOSmartRouterE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    async def test_correction_create_requires_timezone_on_string_start(self, router):
-        result = await router.manage_slo(
+    async def test_correction_create_defaults_string_start_to_utc(self, router):
+        await router.manage_slo(
             resource_type="correction",
             operation="create",
             params={
@@ -416,8 +416,8 @@ class TestSLOSmartRouterE2E:
                 }
             },
         )
-        assert result["missing_parameters"] == ["timezone"]
-        router.slo_correction_client.create_correction.assert_not_called()
+        payload = router.slo_correction_client.create_correction.call_args.kwargs["payload"]
+        assert payload["scheduling"]["startTime"] == 1773151200000
 
     @pytest.mark.asyncio
     @pytest.mark.mocked

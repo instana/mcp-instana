@@ -63,7 +63,6 @@ class SyntheticMetricsMCPTools(BaseInstanaClient):
                         }
                     ],
                     "timeFrame": {
-                        "to": 0,
                         "windowSize": 3600000
                     },
                     "groups": [

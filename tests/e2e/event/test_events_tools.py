@@ -139,8 +139,8 @@ class TestAgentMonitoringEventsE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    @patch('src.event.events_tools.datetime')
-    async def test_get_kubernetes_info_events_success(self, mock_datetime, instana_credentials):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1625097900000)
+    async def test_get_kubernetes_info_events_success(self, mock_utc_now_ms, instana_credentials):
         """Test getting Kubernetes info events successfully."""
 
         # Mock the API response
@@ -180,12 +180,6 @@ class TestAgentMonitoringEventsE2E:
         mock_api_client = MagicMock()
         mock_api_client.kubernetes_info_events.return_value = mock_response
 
-        # Mock datetime.now() to return a fixed time
-        mock_now = MagicMock()
-        mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-        mock_datetime.now.return_value = mock_now
-        mock_datetime.fromtimestamp.return_value.strftime.return_value = "2021-07-01 00:05:00"
-
         # Create the client
         client = AgentMonitoringEventsMCPTools(
             read_token=instana_credentials["api_token"],
@@ -218,8 +212,8 @@ class TestAgentMonitoringEventsE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    @patch('src.event.events_tools.datetime')
-    async def test_get_kubernetes_info_events_with_time_range(self, mock_datetime, instana_credentials):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1625097900000)
+    async def test_get_kubernetes_info_events_with_time_range(self, mock_utc_now_ms, instana_credentials):
         """Test getting Kubernetes info events with natural language time range."""
 
         # Mock the API response
@@ -244,11 +238,6 @@ class TestAgentMonitoringEventsE2E:
         mock_api_client = MagicMock()
         mock_api_client.kubernetes_info_events.return_value = mock_response
 
-        # Mock datetime.now() to return a fixed time
-        mock_now = MagicMock()
-        mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-        mock_datetime.now.return_value = mock_now
-        mock_datetime.fromtimestamp.return_value.strftime.return_value = "2021-07-01 00:05:00"
 
         # Create the client
         client = AgentMonitoringEventsMCPTools(
@@ -276,8 +265,8 @@ class TestAgentMonitoringEventsE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    @patch('src.event.events_tools.datetime')
-    async def test_get_kubernetes_info_events_empty_result(self, mock_datetime, instana_credentials):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1625097900000)
+    async def test_get_kubernetes_info_events_empty_result(self, mock_utc_now_ms, instana_credentials):
         """Test getting Kubernetes info events with empty result."""
 
         # Mock the API response to be empty
@@ -286,12 +275,6 @@ class TestAgentMonitoringEventsE2E:
         # Create a mock API client
         mock_api_client = MagicMock()
         mock_api_client.kubernetes_info_events.return_value = mock_response
-
-        # Mock datetime.now() to return a fixed time
-        mock_now = MagicMock()
-        mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-        mock_datetime.now.return_value = mock_now
-        mock_datetime.fromtimestamp.return_value.strftime.return_value = "2021-07-01 00:05:00"
 
         # Create the client
         client = AgentMonitoringEventsMCPTools(
@@ -317,19 +300,13 @@ class TestAgentMonitoringEventsE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    @patch('src.event.events_tools.datetime')
-    async def test_get_kubernetes_info_events_error(self, mock_datetime, instana_credentials):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1625097900000)
+    async def test_get_kubernetes_info_events_error(self, mock_utc_now_ms, instana_credentials):
         """Test error handling when getting Kubernetes info events."""
 
         # Create a mock API client that raises an exception
         mock_api_client = MagicMock()
         mock_api_client.kubernetes_info_events.side_effect = Exception("API Error")
-
-        # Mock datetime.now() to return a fixed time
-        mock_now = MagicMock()
-        mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-        mock_datetime.now.return_value = mock_now
-        mock_datetime.fromtimestamp.return_value.strftime.return_value = "2021-07-01 00:05:00"
 
         # Create the client
         client = AgentMonitoringEventsMCPTools(
@@ -356,8 +333,8 @@ class TestAgentMonitoringEventsE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    @patch('src.event.events_tools.datetime')
-    async def test_get_kubernetes_info_events_time_range_parsing(self, mock_datetime, instana_credentials):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1625097900000)
+    async def test_get_kubernetes_info_events_time_range_parsing(self, mock_utc_now_ms, instana_credentials):
         """Test time range parsing in get_kubernetes_info_events."""
 
         # Mock the API response
@@ -367,11 +344,6 @@ class TestAgentMonitoringEventsE2E:
         mock_api_client = MagicMock()
         mock_api_client.kubernetes_info_events.return_value = mock_response
 
-        # Mock datetime.now() to return a fixed time
-        mock_now = MagicMock()
-        mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-        mock_datetime.now.return_value = mock_now
-        mock_datetime.fromtimestamp.return_value.strftime.return_value = "2021-07-01 00:05:00"
 
         # Create the client
         client = AgentMonitoringEventsMCPTools(
@@ -402,8 +374,8 @@ class TestAgentMonitoringEventsE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    @patch('src.event.events_tools.datetime')
-    async def test_get_agent_monitoring_events_success(self, mock_datetime, instana_credentials):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1625097900000)
+    async def test_get_agent_monitoring_events_success(self, mock_utc_now_ms, instana_credentials):
         """Test getting agent monitoring events successfully."""
 
         # Mock the API response
@@ -441,12 +413,6 @@ class TestAgentMonitoringEventsE2E:
         mock_api_client = MagicMock()
         mock_api_client.agent_monitoring_events.return_value = mock_response
 
-        # Mock datetime.now() to return a fixed time
-        mock_now = MagicMock()
-        mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-        mock_datetime.now.return_value = mock_now
-        mock_datetime.fromtimestamp.return_value.strftime.return_value = "2021-07-01 00:05:00"
-
         # Create the client
         client = AgentMonitoringEventsMCPTools(
             read_token=instana_credentials["api_token"],
@@ -479,8 +445,8 @@ class TestAgentMonitoringEventsE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    @patch('src.event.events_tools.datetime')
-    async def test_get_agent_monitoring_events_with_time_range(self, mock_datetime, instana_credentials):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1625097900000)
+    async def test_get_agent_monitoring_events_with_time_range(self, mock_utc_now_ms, instana_credentials):
         """Test getting agent monitoring events with natural language time range."""
 
         # Mock the API response
@@ -504,11 +470,6 @@ class TestAgentMonitoringEventsE2E:
         mock_api_client = MagicMock()
         mock_api_client.agent_monitoring_events.return_value = mock_response
 
-        # Mock datetime.now() to return a fixed time
-        mock_now = MagicMock()
-        mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-        mock_datetime.now.return_value = mock_now
-        mock_datetime.fromtimestamp.return_value.strftime.return_value = "2021-07-01 00:05:00"
 
         # Create the client
         client = AgentMonitoringEventsMCPTools(
@@ -536,8 +497,8 @@ class TestAgentMonitoringEventsE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    @patch('src.event.events_tools.datetime')
-    async def test_get_agent_monitoring_events_empty_result(self, mock_datetime, instana_credentials):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1625097900000)
+    async def test_get_agent_monitoring_events_empty_result(self, mock_utc_now_ms, instana_credentials):
         """Test getting agent monitoring events with empty result."""
 
         # Mock the API response to be empty
@@ -546,12 +507,6 @@ class TestAgentMonitoringEventsE2E:
         # Create a mock API client
         mock_api_client = MagicMock()
         mock_api_client.agent_monitoring_events.return_value = mock_response
-
-        # Mock datetime.now() to return a fixed time
-        mock_now = MagicMock()
-        mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-        mock_datetime.now.return_value = mock_now
-        mock_datetime.fromtimestamp.return_value.strftime.return_value = "2021-07-01 00:05:00"
 
         # Create the client
         client = AgentMonitoringEventsMCPTools(
@@ -577,19 +532,13 @@ class TestAgentMonitoringEventsE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    @patch('src.event.events_tools.datetime')
-    async def test_get_agent_monitoring_events_error(self, mock_datetime, instana_credentials):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1625097900000)
+    async def test_get_agent_monitoring_events_error(self, mock_utc_now_ms, instana_credentials):
         """Test error handling when getting agent monitoring events."""
 
         # Create a mock API client that raises an exception
         mock_api_client = MagicMock()
         mock_api_client.agent_monitoring_events.side_effect = Exception("API Error")
-
-        # Mock datetime.now() to return a fixed time
-        mock_now = MagicMock()
-        mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-        mock_datetime.now.return_value = mock_now
-        mock_datetime.fromtimestamp.return_value.strftime.return_value = "2021-07-01 00:05:00"
 
         # Create the client
         client = AgentMonitoringEventsMCPTools(
@@ -611,8 +560,8 @@ class TestAgentMonitoringEventsE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    @patch('src.event.events_tools.datetime')
-    async def test_comprehensive_time_range_parsing(self, mock_datetime, instana_credentials):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1625097900000)
+    async def test_comprehensive_time_range_parsing(self, mock_utc_now_ms, instana_credentials):
         """Test comprehensive time range parsing in get_agent_monitoring_events."""
 
         # Mock the API response
@@ -622,11 +571,6 @@ class TestAgentMonitoringEventsE2E:
         mock_api_client = MagicMock()
         mock_api_client.agent_monitoring_events.return_value = mock_response
 
-        # Mock datetime.now() to return a fixed time
-        mock_now = MagicMock()
-        mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-        mock_datetime.now.return_value = mock_now
-        mock_datetime.fromtimestamp.return_value.strftime.return_value = "2021-07-01 00:05:00"
 
         # Create the client
         client = AgentMonitoringEventsMCPTools(
@@ -682,10 +626,7 @@ class TestAgentMonitoringEventsE2E:
         mock_api_client.agent_monitoring_events.return_value = mock_response
 
         # Mock datetime.now() to return a fixed time
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-            mock_datetime.now.return_value = mock_now
+        with patch('src.event.events_tools.utc_now_ms', return_value=1625097900000):
 
             # Create the client
             client = AgentMonitoringEventsMCPTools(
@@ -954,10 +895,7 @@ class TestAgentMonitoringEventsE2E:
         )
 
         # Mock datetime.now() to return a fixed time
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp.return_value = 1625097900.0  # 2021-07-01 00:05:00 UTC
-            mock_datetime.now.return_value = mock_now
+        with patch('src.event.events_tools.utc_now_ms', return_value=1625097900000):
 
             # Test with no parameters (should use defaults)
             from_time, to_time = client._process_time_range()

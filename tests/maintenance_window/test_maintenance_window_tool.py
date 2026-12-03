@@ -14,6 +14,7 @@ import unittest
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+from src.core.timestamp_utils import utc_now_ms
 from src.maintenance_window.maintenance_window_tool import MaintenanceWindowMCPTools
 
 # Suppress logs during tests
@@ -53,7 +54,7 @@ class TestMaintenanceWindowMCPTools(unittest.TestCase):
         )
 
         # Mock current timestamp to be consistent
-        self.current_time = int(datetime.now().timestamp() * 1000)
+        self.current_time = utc_now_ms()
         self.future_time = self.current_time + (2 * 60 * 60 * 1000)  # 2 hours from now
 
     # -------------------------------------------------------------------------
@@ -461,6 +462,153 @@ class TestMaintenanceWindowMCPTools(unittest.TestCase):
 
         self.assertEqual(result["status"], "valid")
         self.assertIn("All parameters are valid", result["message"])
+
+    @patch('src.maintenance_window.maintenance_window_tool.get_current_timestamp')
+    def test_validate_accepts_now(self, mock_timestamp):
+        """validate operation accepts start_time equal to 'now' (within grace period)."""
+        mock_timestamp.return_value = {"timestamp": self.current_time}
+        # start_time == current_time simulates a 'now' resolved just before the check runs;
+        # it must be accepted because current_time < current_time - 60_000 is False.
+        result = asyncio.run(self.tool._validate_window_params(
+            application_id="EAL-012471",
+            start_time=self.current_time,
+        ))
+        self.assertEqual(result["status"], "valid")
+
+    @patch('src.maintenance_window.maintenance_window_tool.get_current_timestamp')
+    def test_validate_rejects_well_past_start_time(self, mock_timestamp):
+        """validate operation rejects start_time that is clearly in the past (beyond grace)."""
+        mock_timestamp.return_value = {"timestamp": self.current_time}
+        well_past = self.current_time - (2 * 60 * 1000)  # 2 minutes ago — beyond 60 s grace
+        result = asyncio.run(self.tool._validate_window_params(
+            application_id="EAL-012471",
+            start_time=well_past,
+        ))
+        self.assertTrue(result.get("elicitation_needed"))
+        errors = result.get("api_error", [])
+        self.assertTrue(any(e.get("field") == "start_time" for e in errors))
+
+    @patch('src.maintenance_window.maintenance_window_tool.get_current_timestamp')
+    def test_validate_rejects_end_time_before_start_time(self, mock_timestamp):
+        """validate rejects an end_time earlier than start_time."""
+        mock_timestamp.return_value = {"timestamp": self.current_time}
+        result = asyncio.run(self.tool._validate_window_params(
+            application_id="EAL-012471",
+            start_time=self.future_time,
+            end_time=self.future_time - 3_600_000,
+        ))
+        self.assertTrue(result.get("elicitation_needed"))
+        errors = result.get("api_error", [])
+        self.assertTrue(any(e.get("field") == "end_time" for e in errors))
+
+    @patch('src.maintenance_window.maintenance_window_tool.get_current_timestamp')
+    def test_validate_rejects_end_time_equal_to_start_time(self, mock_timestamp):
+        """validate rejects an end_time equal to start_time (zero-length window)."""
+        mock_timestamp.return_value = {"timestamp": self.current_time}
+        result = asyncio.run(self.tool._validate_window_params(
+            application_id="EAL-012471",
+            start_time=self.future_time,
+            end_time=self.future_time,
+        ))
+        self.assertTrue(result.get("elicitation_needed"))
+        self.assertTrue(any(e.get("field") == "end_time" for e in result.get("api_error", [])))
+
+    @patch('src.maintenance_window.maintenance_window_tool.get_current_timestamp')
+    def test_validate_accepts_end_time_after_start_time(self, mock_timestamp):
+        """validate accepts an end_time after start_time, and still works with no end_time."""
+        mock_timestamp.return_value = {"timestamp": self.current_time}
+        with_end = asyncio.run(self.tool._validate_window_params(
+            application_id="EAL-012471",
+            start_time=self.future_time,
+            end_time=self.future_time + 3_600_000,
+        ))
+        self.assertEqual(with_end["status"], "valid")
+        without_end = asyncio.run(self.tool._validate_window_params(
+            application_id="EAL-012471",
+            start_time=self.future_time,
+        ))
+        self.assertEqual(without_end["status"], "valid")
+
+    def test_end_time_relative_in_2_hours_resolves(self):
+        """end_time='in 2 hours' must resolve to a future epoch ms (same as start_time)."""
+        result_start = self.tool._parse_relative_start("in 2 hours")
+        result_end   = self.tool._parse_relative_start("in 2 hours")
+        # Both must be plausible future timestamps, not None
+        self.assertIsNotNone(result_start)
+        self.assertIsNotNone(result_end)
+        self.assertGreater(result_end, self.current_time)
+
+    def test_convert_string_parameters_accepts_relative_end_time(self):
+        """_convert_string_parameters must resolve end_time='in 2 hours' instead of eliciting an error."""
+        result = self.tool._convert_string_parameters("now", "in 2 hours", None, None, None)
+        self.assertNotIn("elicitation_needed", result)
+        start_ms, end_ms = result["values"][0], result["values"][1]
+        self.assertIsInstance(end_ms, int)
+        self.assertGreater(end_ms, start_ms + 60 * 60 * 1000)
+
+    def test_parse_until_date_converts_offset_to_utc(self):
+        """+05:30 wall-clock must be converted to UTC, not just suffixed with Z."""
+        cases = {
+            "2026-06-17T23:59:59+05:30": "20260617T182959Z",
+            "2026-06-17T23:59:59Z": "20260617T235959Z",
+            "2026-06-17T23:59:59+00:00": "20260617T235959Z",
+            "2026-06-18T00:00:00-08:00": "20260618T080000Z",
+            "2026-06-17": "20260617T235959Z",
+        }
+        for until_date, expected in cases.items():
+            with self.subTest(until_date=until_date):
+                result, error = self.tool._parse_until_date(until_date)
+                self.assertIsNone(error)
+                self.assertEqual(result, expected)
+
+    def test_parse_until_date_epoch_ms(self):
+        """Epoch ms until_date is formatted as UTC."""
+        result, error = self.tool._parse_until_date(1773151200000)
+        self.assertIsNone(error)
+        self.assertEqual(result, "20260310T140000Z")
+
+    def test_process_rrule_with_until_converts_offset_to_utc(self):
+        """_process_rrule_with_until must emit UNTIL in true UTC for offset inputs."""
+        rrule = "FREQ=DAILY;INTERVAL=1"
+        cases = {
+            "2026-06-17T23:59:59+05:30": "FREQ=DAILY;INTERVAL=1;UNTIL=20260617T182959Z",
+            "2026-06-17T23:59:59-08:00": "FREQ=DAILY;INTERVAL=1;UNTIL=20260618T075959Z",
+            "2026-06-17T23:59:59Z": "FREQ=DAILY;INTERVAL=1;UNTIL=20260617T235959Z",
+        }
+        for until_date, expected in cases.items():
+            with self.subTest(until_date=until_date):
+                self.assertEqual(self.tool._process_rrule_with_until(rrule, until_date), expected)
+
+
+    def test_parse_relative_start_edge_cases(self):
+        """Zero offsets and unrecognised phrases return None; units resolve to the right offsets."""
+        for value in ("in 0 minutes", "in 0 hours", "tomorrow at 10am", "in two hours", "in 99999999999 days", ""):
+            with self.subTest(value=value):
+                self.assertIsNone(self.tool._parse_relative_start(value))
+
+    @patch('src.maintenance_window.maintenance_window_tool.get_current_timestamp')
+    def test_parse_relative_start_units(self, mock_timestamp):
+        mock_timestamp.return_value = {"timestamp": 1_000_000_000_000}
+        cases = {
+            "in 30 minutes": 30 * 60_000,
+            "in 1 min": 60_000,
+            "In 2 Hours": 2 * 3_600_000,
+            "in 3 hrs": 3 * 3_600_000,
+            "in 1 day": 86_400_000,
+            " in 2 days ": 2 * 86_400_000,
+            "in 30 seconds": 30_000,
+            "in 5 weeks": 5 * 604_800_000,
+            "30 minutes ago": -30 * 60_000,
+        }
+        for value, offset in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(self.tool._parse_relative_start(value), 1_000_000_000_000 + offset)
+
+    def test_end_time_relative_now_resolves(self):
+        """end_time='now' must resolve the same way as start_time='now'."""
+        result = self.tool._parse_relative_start("now")
+        self.assertIsNotNone(result)
+        self.assertGreater(result, self.current_time - 5000)  # within 5 s of now
 
     @patch('src.maintenance_window.maintenance_window_tool.get_current_timestamp')
     def test_validate_with_imap_code_only(self, mock_timestamp):
@@ -2855,6 +3003,219 @@ class TestMaintenanceWindowMCPTools(unittest.TestCase):
 
         self.assertTrue("error" in result or result.get("elicitation_needed"))
         self.assertIn("Invalid operation", (result.get("error") or result.get("message", "")))
+
+
+class TestMaintenanceWindowTimeInputs(unittest.TestCase):
+    """start_time / end_time / until_date handling: no 0, null, seconds-epoch or unparseable value gets through."""
+
+    EPOCH_2026_03_10_0830Z = 1773131400000
+    TIME_FIELDS = ("start_time", "end_time")
+    # Operations that run _convert_string_parameters before any API call.
+    OPERATIONS = ("create", "modify", "validate", "bulk_create")
+
+    def setUp(self):
+        self.tool = MaintenanceWindowMCPTools(read_token="test_token", base_url="https://test.instana.com")
+
+    def _convert(self, **kwargs):
+        args = {"start_time": None, "end_time": None, "duration_minutes": None,
+                "duration_hours": None, "duration_days": None}
+        args.update(kwargs)
+        return self.tool._convert_string_parameters(**args)
+
+    def _run(self, operation, **params):
+        base = {"imap_code": "EAL-012471", "window_id": "mw-1", "application_ids": "app-1"}
+        base.update(params)
+        return asyncio.run(self.tool.execute_maintenance_operation(operation=operation, params=base))
+
+    # ----- accepted forms -----
+    def test_epoch_ms_int_and_digit_string_are_equivalent(self):
+        for field in self.TIME_FIELDS:
+            for value in (self.EPOCH_2026_03_10_0830Z, str(self.EPOCH_2026_03_10_0830Z)):
+                with self.subTest(field=field, value=value):
+                    result = self._convert(**{field: value})
+                    idx = 0 if field == "start_time" else 1
+                    self.assertEqual(result["values"][idx], self.EPOCH_2026_03_10_0830Z)
+
+    def test_zone_and_iso_forms_resolve_to_the_same_instant(self):
+        values = ("2026-03-10T08:30:00Z", "2026-03-10T08:30:00.000Z", "2026-03-10T14:00:00+05:30",
+                  "2026-03-10 14:00:00|IST", "10 March 2026, 2:00 PM IST")
+        for field in self.TIME_FIELDS:
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    result = self._convert(**{field: value})
+                    idx = 0 if field == "start_time" else 1
+                    self.assertEqual(result["values"][idx], self.EPOCH_2026_03_10_0830Z)
+
+    def test_relative_forms_resolve_against_the_current_clock(self):
+        cases = (("now", 0), ("in 2 hours", 7_200_000), ("2 hours ago", -7_200_000),
+                 ("yesterday", -86_400_000), ("in 1 weeks", 604_800_000))
+        for field in self.TIME_FIELDS:
+            for value, offset in cases:
+                with self.subTest(field=field, value=value):
+                    result = self._convert(**{field: value})
+                    idx = 0 if field == "start_time" else 1
+                    self.assertLess(abs(result["values"][idx] - (utc_now_ms() + offset)), 10_000)
+
+    def test_omitted_times_stay_none_not_zero(self):
+        self.assertEqual(self._convert()["values"][:2], (None, None))
+
+    # ----- rejected forms -----
+    def test_zero_negative_and_seconds_epochs_are_rejected(self):
+        for field in self.TIME_FIELDS:
+            for bad in (0, "0", -5, "-5", 1773131400, "1773131400", 12345):
+                with self.subTest(field=field, bad=bad):
+                    result = self._convert(**{field: bad})
+                    self.assertTrue(result["elicitation_needed"])
+                    self.assertEqual(result["reason"], "invalid_param_type")
+                    self.assertEqual(result["api_error"][0]["field"], field)
+
+    def test_booleans_and_garbage_are_rejected(self):
+        for field in self.TIME_FIELDS:
+            for bad in (True, "", "not a date", "tomorrow at 10am", "in two hours", "in 99999999999 days"):
+                with self.subTest(field=field, bad=bad):
+                    result = self._convert(**{field: bad})
+                    self.assertTrue(result["elicitation_needed"])
+                    self.assertEqual(result["api_error"][0]["field"], field)
+
+    def test_non_numeric_durations_are_rejected(self):
+        for field in ("duration_minutes", "duration_hours", "duration_days"):
+            for bad in ("abc", "1.5"):
+                with self.subTest(field=field, bad=bad):
+                    result = self._convert(**{field: bad})
+                    self.assertTrue(result["elicitation_needed"])
+                    self.assertEqual(result["api_error"][0]["field"], field)
+
+    def test_error_responses_carry_the_current_utc_time(self):
+        before = utc_now_ms()
+        result = self._convert(start_time="not a date")
+        stamp = result["current_time_utc"]
+        self.assertRegex(stamp, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertIn(stamp, result["message"])
+        parsed = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
+        self.assertLess(abs(parsed.timestamp() * 1000 - before), 24 * 3_600_000)  # same day as 'now', any local tz
+
+    def test_seconds_epoch_error_says_what_is_wrong(self):
+        result = self._convert(start_time=1773131400)
+        self.assertIn("plausible", result["api_error"][0]["issue"])
+        self.assertIn("second-resolution", result["api_error"][0]["issue"])
+
+    # ----- create / modify / validate / bulk_create all enforce the same rules -----
+    def test_all_operations_reject_bad_start_time_before_calling_the_api(self):
+        for operation in self.OPERATIONS:
+            for bad in (0, 1773131400, "not a date"):
+                with self.subTest(operation=operation, bad=bad):
+                    result = self._run(operation, start_time=bad, duration_minutes="60")
+                    self.assertTrue(result["elicitation_needed"])
+                    self.assertEqual(result["api_error"][0]["field"], "start_time")
+                    self.assertIn("current_time_utc", result)
+
+    def test_all_operations_reject_bad_end_time_before_calling_the_api(self):
+        for operation in self.OPERATIONS:
+            for bad in (0, 1773131400, "not a date"):
+                with self.subTest(operation=operation, bad=bad):
+                    result = self._run(operation, start_time="now", end_time=bad)
+                    self.assertTrue(result["elicitation_needed"])
+                    self.assertEqual(result["api_error"][0]["field"], "end_time")
+
+    def test_unexpected_exceptions_are_reported_not_raised(self):
+        with patch.object(self.tool, "_convert_string_parameters", side_effect=ValueError("boom")):
+            result = self._run("create", start_time="now")
+        self.assertIn("boom", result["error"])
+        self.assertEqual(result["operation"], "create")
+
+    # ----- _parse_relative_start guards -----
+    def test_parse_relative_start_rejects_oversized_amounts_without_raising(self):
+        for value in ("in 99999999999 days", "99999999999 days ago", "in 99999999999 weeks"):
+            with self.subTest(value=value):
+                self.assertIsNone(self.tool._parse_relative_start(value))
+
+    # ----- until_date -----
+    def test_parse_until_date_accepts_every_documented_form(self):
+        cases = {
+            "2026-06-17": "20260617T235959Z",
+            "2026-06-17T23:59:59Z": "20260617T235959Z",
+            "2026-06-17T23:59:59+05:30": "20260617T182959Z",
+            "2026-06-17T23:59:59": "20260617T235959Z",
+            self.EPOCH_2026_03_10_0830Z: "20260310T083000Z",
+        }
+        for until_date, expected in cases.items():
+            with self.subTest(until_date=until_date):
+                self.assertEqual(self.tool._parse_until_date(until_date), (expected, None))
+
+    def test_parse_until_date_rejects_zero_seconds_epoch_and_garbage(self):
+        for bad in (0, 1773131400, "2026-02-30", "junk", ""):
+            with self.subTest(bad=bad):
+                formatted, error = self.tool._parse_until_date(bad)
+                self.assertIsNone(formatted)
+                self.assertIn("Invalid until_date format", error)
+
+    def test_date_only_until_date_in_rrule_means_end_of_that_day(self):
+        self.assertEqual(
+            self.tool._process_rrule_with_until("FREQ=DAILY;INTERVAL=1", "2026-06-17"),
+            "FREQ=DAILY;INTERVAL=1;UNTIL=20260617T235959Z",
+        )
+
+    def test_unparseable_until_date_leaves_rrule_unchanged(self):
+        for bad in ("junk", "2026-02-30"):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.tool._process_rrule_with_until("FREQ=DAILY", bad), "FREQ=DAILY")
+
+    def test_existing_until_in_rrule_is_not_overridden(self):
+        rrule = "FREQ=DAILY;UNTIL=20260101T000000Z"
+        self.assertEqual(self.tool._process_rrule_with_until(rrule, "2026-06-17"), rrule)
+
+    def test_modify_path_replaces_until_and_creates_default_rrule(self):
+        payload = {"scheduling": {"rrule": "FREQ=WEEKLY;UNTIL=20250101T000000Z"}}
+        self.assertIsNone(self.tool._update_rrule_in_payload(payload, None, "2026-06-17"))
+        self.assertEqual(payload["scheduling"]["rrule"], "FREQ=WEEKLY;UNTIL=20260617T235959Z")
+        empty = {}
+        self.assertIsNone(self.tool._update_rrule_in_payload(empty, None, "2026-06-17"))
+        self.assertEqual(empty["scheduling"]["rrule"], "FREQ=DAILY;INTERVAL=1;UNTIL=20260617T235959Z")
+
+    def test_modify_path_reports_bad_until_date(self):
+        for bad in ("junk", "2026-02-30", 1773131400):
+            with self.subTest(bad=bad):
+                self.assertIn("Invalid until_date", self.tool._update_rrule_in_payload({}, None, bad))
+
+    def test_zero_until_date_is_treated_as_omitted_not_1970(self):
+        payload = {}
+        self.assertIsNone(self.tool._update_rrule_in_payload(payload, None, 0))
+        self.assertEqual(payload, {})
+        self.assertEqual(self.tool._process_rrule_with_until("FREQ=DAILY", 0), "FREQ=DAILY")
+
+    def test_explicit_rrule_overrides_until_date_on_modify(self):
+        payload = {}
+        self.tool._update_rrule_in_payload(payload, "FREQ=MONTHLY", "2026-06-17")
+        self.assertEqual(payload["scheduling"]["rrule"], "FREQ=MONTHLY")
+
+    def test_format_rrule_until_normalises_any_offset_to_utc(self):
+        from datetime import timezone as tz
+        aware = datetime(2026, 6, 17, 23, 59, 59, tzinfo=tz(timedelta(hours=5, minutes=30)))
+        naive = datetime(2026, 6, 17, 23, 59, 59)
+        self.assertEqual(self.tool._format_rrule_until(aware), "20260617T182959Z")
+        self.assertEqual(self.tool._format_rrule_until(naive), "20260617T235959Z")
+
+    # ----- _validate_time_range -----
+    def test_past_start_error_reports_both_times_in_utc(self):
+        past = utc_now_ms() - 3_600_000
+        result = self.tool._validate_time_range(past, past + 60_000)
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertIn("current_time_utc", result)
+        detail = result["api_error"][0]
+        self.assertTrue(detail["provided_readable"].endswith(" UTC"))
+        self.assertTrue(detail["current_time_readable"].endswith(" UTC"))
+        self.assertEqual(detail["provided"], past)
+
+    def test_start_within_grace_window_is_accepted(self):
+        now = utc_now_ms()
+        self.assertIsNone(self.tool._validate_time_range(now - 30_000, now + 3_600_000))
+
+    def test_end_not_after_start_is_rejected(self):
+        start = utc_now_ms() + 3_600_000
+        for end in (start, start - 1):
+            with self.subTest(end=end):
+                result = self.tool._validate_time_range(start, end)
+                self.assertEqual(result["api_error"][0]["field"], "end_time")
 
 
 if __name__ == '__main__':

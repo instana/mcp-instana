@@ -42,6 +42,7 @@ except ImportError as e:
     logger.error(f"Error importing Instana SDK: {e}", exc_info=True)
     raise
 
+from src.core.timestamp_utils import utc_now_ms
 from src.core.utils import (
     BaseInstanaClient,
     call_sdk_fn,
@@ -96,8 +97,8 @@ class MobileAppSessionMCPTools(BaseInstanaClient):
         if timestamp is None:
             missing_params.append({
                 "name": "timestamp",
-                "description": "Target session timestamp provided by user (REQUIRED)",
-                "examples": [1785783898711, 1785783909505, 1785783945054]
+                "description": "Timestamp (Unix ms) of the target session, provided by the user (REQUIRED). Ask the user for it; do not use the current time. The example below only shows the format.",
+                "examples": [utc_now_ms()]
             })
 
         if missing_params:

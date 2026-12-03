@@ -5,7 +5,6 @@ This module provides website metrics-specific MCP tools for Instana monitoring.
 """
 
 import logging
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 
 # Import the necessary classes from the SDK
@@ -140,7 +139,6 @@ class WebsiteMetricsMCPTools(BaseInstanaClient):
                         ]
                     },
                     "timeFrame": {
-                        "to": null,
                         "windowSize": 3600000
                     },
                     "type": "PAGELOAD"

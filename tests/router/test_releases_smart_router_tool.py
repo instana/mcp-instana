@@ -10,6 +10,8 @@ import unittest
 from functools import wraps
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from src.core.timestamp_utils import utc_now_ms
+
 
 # Create a null handler that will discard all log messages
 class NullHandler(logging.Handler):
@@ -258,6 +260,126 @@ class TestReleasesSmartRouterMCPTool(unittest.TestCase):
         ))
 
         self.assertIn("results", result)
+
+
+class TestReleasesTimeHandling(unittest.TestCase):
+    """Time handling for get_all_releases (from_time/to_time) and create/update_release (start)."""
+
+    def setUp(self):
+        TestReleasesSmartRouterMCPTool.setUp(self)
+        self.captured = {}
+
+        async def capture(*args, **kwargs):
+            self.captured.update(kwargs)
+            return {}
+
+        self.mock_releases.get_all_releases = capture
+        self.mock_releases.create_release = capture
+        self.mock_releases.update_release = capture
+
+    def _list(self, **params):
+        return asyncio.run(self.router.manage_releases(operation="get_all_releases", params=params))
+
+    def _start(self, operation, start):
+        params = {"name": "frontend/release-1", "start": start}
+        if operation == "update_release":
+            params["release_id"] = "rel-1"
+        return asyncio.run(self.router.manage_releases(operation=operation, params=params))
+
+    # ----- get_all_releases -----
+    def test_list_without_times_forwards_none(self):
+        self._list()
+        self.assertIsNone(self.captured["from_time"])
+        self.assertIsNone(self.captured["to_time"])
+
+    def test_list_zero_times_are_rejected(self):
+        for field in ("from_time", "to_time"):
+            with self.subTest(field=field):
+                self.captured.clear()
+                result = self._list(**{field: 0})
+                self.assertEqual(result["reason"], "invalid_time_params")
+                self.assertNotIn("from_time", self.captured)
+
+    def test_list_relative_range(self):
+        self._list(from_time="7 days ago", to_time="now")
+        self.assertLess(abs(self.captured["from_time"] - (utc_now_ms() - 7 * 86_400_000)), 10_000)
+        self.assertLess(abs(self.captured["to_time"] - utc_now_ms()), 10_000)
+
+    def test_list_yesterday(self):
+        self._list(from_time="yesterday")
+        self.assertLess(abs(self.captured["from_time"] - (utc_now_ms() - 86_400_000)), 10_000)
+
+    def test_list_allows_future_end_time(self):
+        """Releases can be scheduled slightly ahead, so a to_time in the future is valid."""
+        self._list(from_time="now", to_time="in 6 minutes")
+        self.assertLess(abs(self.captured["to_time"] - (utc_now_ms() + 360_000)), 10_000)
+        self.captured.clear()
+        self._list(from_time="now", to_time=utc_now_ms() + 3_600_000)
+        self.assertGreater(self.captured["to_time"], utc_now_ms())
+
+    def test_list_zoned_and_iso_range(self):
+        self._list(from_time="2026-03-10 13:00:00|IST", to_time="10 March 2026, 2:00 PM IST")
+        self.assertEqual(self.captured["from_time"], 1773131400000 - 3_600_000)
+        self.assertEqual(self.captured["to_time"], 1773131400000)
+        for value in ("2026-03-10T08:30:00Z", "2026-03-10T08:30:00.000Z", "2026-03-10T14:00:00+05:30"):
+            with self.subTest(value=value):
+                self._list(to_time=value)
+                self.assertEqual(self.captured["to_time"], 1773131400000)
+
+    def test_list_millisecond_epoch_passes_through(self):
+        self._list(from_time=1773127800000, to_time=1773131400000)
+        self.assertEqual(self.captured["from_time"], 1773127800000)
+        self.assertEqual(self.captured["to_time"], 1773131400000)
+
+    def test_list_rejects_seconds_negative_and_garbage(self):
+        for field in ("from_time", "to_time"):
+            for bad in (1773131400, -5, "not a date", "99999999999 days ago"):
+                with self.subTest(field=field, bad=bad):
+                    self.captured.clear()
+                    result = self._list(**{field: bad})
+                    self.assertEqual(result["reason"], "invalid_time_params")
+                    self.assertEqual(result["api_error"][0]["field"], "from_time/to_time")
+                    self.assertNotIn("from_time", self.captured)
+
+    # ----- create_release / update_release: start -----
+    def test_start_now_and_relative_resolve(self):
+        for operation in ("create_release", "update_release"):
+            for value, offset in (("now", 0), ("2 hours ago", 7_200_000), ("yesterday", 86_400_000)):
+                with self.subTest(operation=operation, value=value):
+                    self._start(operation, value)
+                    self.assertLess(abs(self.captured["start"] - (utc_now_ms() - offset)), 10_000)
+
+    def test_start_zone_and_iso_forms(self):
+        for operation in ("create_release", "update_release"):
+            for value in ("10 March 2026, 2:00 PM IST", "2026-03-10 14:00:00|IST", "2026-03-10T08:30:00Z",
+                          "2026-03-10T08:30:00.000Z", "2026-03-10T14:00:00+05:30"):
+                with self.subTest(operation=operation, value=value):
+                    self._start(operation, value)
+                    self.assertEqual(self.captured["start"], 1773131400000)
+
+    def test_start_millisecond_epoch_passes_through(self):
+        for operation in ("create_release", "update_release"):
+            with self.subTest(operation=operation):
+                self._start(operation, 1773131400000)
+                self.assertEqual(self.captured["start"], 1773131400000)
+
+    def test_start_zero_is_treated_as_missing_not_1970(self):
+        for operation in ("create_release", "update_release"):
+            with self.subTest(operation=operation):
+                self.captured.clear()
+                result = self._start(operation, 0)
+                self.assertEqual(result["reason"], "missing_required_params")
+                self.assertNotIn("start", self.captured)
+
+    def test_start_rejects_seconds_negative_and_garbage(self):
+        for operation in ("create_release", "update_release"):
+            for bad in (1773131400, -5, "not a date", "99999999999 days ago"):
+                with self.subTest(operation=operation, bad=bad):
+                    self.captured.clear()
+                    result = self._start(operation, bad)
+                    self.assertEqual(result["reason"], "invalid_time_params")
+                    self.assertEqual(result["api_error"][0]["field"], "start")
+                    self.assertNotIn("start", self.captured)
 
 
 if __name__ == '__main__':
