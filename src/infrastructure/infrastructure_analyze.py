@@ -88,8 +88,6 @@ class InfrastructureAnalyzeMCPTools(BaseInstanaClient):
         Sample payload:
         {
             "timeFrame": {
-                "from": 1743920395000,
-                "to": 1743923995000,
                 "windowSize": 3600000
             },
             "tagFilterExpression": {
@@ -197,7 +195,6 @@ class InfrastructureAnalyzeMCPTools(BaseInstanaClient):
                 "value": "custom-metrics.jar"
             },
             "timeFrame": {
-                "to": 1743923995000,
                 "windowSize": 3600000
             },
             "pagination": {
@@ -318,7 +315,6 @@ class InfrastructureAnalyzeMCPTools(BaseInstanaClient):
         Sample payload:
         {
             "timeFrame": {
-                "to": 1743923995000,
                 "windowSize": 3600000
             },
             "tagFilterExpression": {
@@ -517,7 +513,6 @@ class InfrastructureAnalyzeMCPTools(BaseInstanaClient):
         Sample payload:
         {
             "timeFrame": {
-                "to": 1743923995000,
                 "windowSize": 3600000
             },
             "tagFilterExpression": {
