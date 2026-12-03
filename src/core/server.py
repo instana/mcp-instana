@@ -13,6 +13,7 @@ import select as _select
 import signal
 import sys
 import threading as _threading
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, fields
@@ -38,9 +39,12 @@ log_level_map = {
 }
 log_level = log_level_map.get(log_level_name, logging.INFO)
 
+# Log timestamps are always UTC (ISO-8601 with milliseconds, trailing Z), independent of the host timezone.
+logging.Formatter.converter = time.gmtime
 logging.basicConfig(
     level=log_level,  # Default level from config, can be overridden by --log-level flag
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    format='%(asctime)s.%(msecs)03dZ - %(name)s - %(levelname)s - %(message)s',
+    datefmt='%Y-%m-%dT%H:%M:%S',
     handlers=[
         logging.StreamHandler(sys.stderr)
     ]
