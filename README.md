@@ -634,11 +634,14 @@ The above command would build the image using the instructions in the `Dockerfil
 docker run -p 8000:8000 mcp-instana
 ```
 
-If you want to use a custom port on your host (ex: 9000)
+If you want to expose a custom port on your host (e.g. `9000`), map your host port to the container's default port (`8000`):
 
 ```bash
-# Run with a custom host port
+# Map host port 9000 to container port 8000 (connect at http://localhost:9000/mcp)
 docker run -p 9000:8000 mcp-instana
+
+# Alternatively, change the container's internal port via the PORT env var:
+docker run -e PORT=9000 -p 9000:9000 mcp-instana
 ```
 
 ### Connecting to mcp-instana container in streamable mode

@@ -55,7 +55,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
     CMD python -c "\
 import urllib.request, json, sys, os; \
 req = urllib.request.Request( \
-    'http://127.0.0.1:' + os.getenv('PORT', '8000') + '/mcp', \
+    'http://127.0.0.1:' + os.getenv('PORT', '8000').strip() + '/mcp', \
     data=json.dumps({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2024-11-05','capabilities':{},'clientInfo':{'name':'healthcheck','version':'1.0'}}}).encode(), \
     headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream'}, \
     method='POST'); \

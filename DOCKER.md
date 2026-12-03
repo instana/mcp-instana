@@ -36,7 +36,10 @@ docker build -t mcp-instana:<image_tag> .
 # Run it (streamable HTTP transport on port 8000)
 docker run --rm -p 8000:8000 mcp-instana
 
-# Override the host port
+# Expose a different host port only (container still listens on 8000; connect at http://localhost:9090/mcp)
+docker run --rm -p 9090:8000 mcp-instana
+
+# Change the port the server listens on inside the container (map the same port on the host)
 docker run --rm -e PORT=9090 -p 9090:9090 mcp-instana
 ```
 

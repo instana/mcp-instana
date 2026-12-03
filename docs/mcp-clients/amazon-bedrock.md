@@ -1,10 +1,12 @@
-# Amazon Bedrock
+[← Back to README](../../README.md)
+
+## Amazon Bedrock
 
 The IBM Instana Observability MCP Server enables **Amazon Bedrock** foundation models and AI agents to query real-time infrastructure metrics, application topology, incidents, SLOs, and observability intelligence using the Model Context Protocol (MCP).
 
 ---
 
-## Architecture Overview
+### Architecture Overview
 
 ```mermaid
 graph LR
@@ -25,7 +27,7 @@ graph LR
 
 ---
 
-## Prerequisites
+### Prerequisites
 
 Before getting started, ensure you have:
 1. An **AWS Account** with Amazon Bedrock enabled in your preferred region (e.g. `us-east-1`).
@@ -34,7 +36,7 @@ Before getting started, ensure you have:
 
 ---
 
-## Deployment via AWS Marketplace
+### Deployment via AWS Marketplace
 
 1. Navigate to the [AWS Marketplace](https://aws.amazon.com/marketplace) and search for **IBM Instana Observability MCP Server**.
 2. Click **Subscribe** (Free listing).
@@ -42,14 +44,18 @@ Before getting started, ensure you have:
 4. Configure your container environment variables:
    - `INSTANA_BASE_URL`: Base URL of your Instana tenant (e.g. `https://your-tenant.instana.io`).
    - `INSTANA_API_TOKEN`: Your Instana API Token with read permissions.
-   - `PORT`: `8000` (default).
+   - `PORT`: `8000` (default for Bedrock AgentCore).
+   - `INSTANA_SSL_VERIFY`: *(Optional)* Set to `false` if your Instana backend uses a private or self-signed certificate (default: `true`).
+
+   > **Note:** Instana credentials are read from these container environment variables. No client-side HTTP headers are needed in Bedrock. If a request does carry `instana-*` headers, those take precedence over the environment variables.
+
 5. Click **Deploy**. AWS automatically provisions the serverless container runtime in your AWS account and generates your **Agent Runtime ARN**.
 
 *(For running or building custom Docker containers locally, see the [Docker Deployment Guide](../../DOCKER.md)).*
 
 ---
 
-## Connecting to Amazon Bedrock Agents
+### Connecting to Amazon Bedrock Agents
 
 1. Open the **Amazon Bedrock Console** → **Agents** → Click **Create Agent** (or select an existing agent).
 2. Choose your base foundation model (e.g., Anthropic Claude 3.5 Sonnet).
@@ -75,7 +81,7 @@ Before getting started, ensure you have:
 
 ---
 
-## Example Prompts for Bedrock Agents
+### Example Prompts for Bedrock Agents
 
 Once connected, your Bedrock Agent can answer operational and diagnostic questions directly:
 
@@ -101,7 +107,7 @@ Once connected, your Bedrock Agent can answer operational and diagnostic questio
 
 ---
 
-## Monitoring & CloudWatch Logs
+### Monitoring & CloudWatch Logs
 
 When running on Amazon Bedrock:
 - **CloudWatch Logs**: View container execution logs under `/aws/bedrock-agentcore/runtimes/<AGENT_ID>-DEFAULT`.
