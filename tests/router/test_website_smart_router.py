@@ -9,6 +9,8 @@ import logging
 import unittest
 from unittest.mock import MagicMock, patch
 
+from src.core.timestamp_utils import utc_now_ms
+
 
 # Mock the with_header_auth decorator before importing the router
 def mock_with_header_auth(func):
@@ -635,7 +637,7 @@ class TestWebsiteSmartRouterTool(unittest.TestCase):
     def test_alert_param_mapping(self):
         async def mock_alert(*args, **kwargs):
             self.assertEqual(kwargs.get("id"), "alert-123")
-            self.assertEqual(kwargs.get("valid_on"), 1234567890)
+            self.assertEqual(kwargs.get("valid_on"), 1710658800000)
             return {"id": "alert-123"}
 
         self.mock_alert_client.find_website_alert_config = mock_alert
@@ -645,11 +647,40 @@ class TestWebsiteSmartRouterTool(unittest.TestCase):
             operation="find_website_alert_config",
             params={
                 "id": "alert-123",
-                "valid_on": 1234567890
+                "valid_on": 1710658800000
             }
         ))
 
         self.assertIn("results", result)
+
+    def test_alert_valid_on_date_string_converted(self):
+        captured = {}
+
+        async def mock_alert(*args, **kwargs):
+            captured["valid_on"] = kwargs.get("valid_on")
+            return {"id": "alert-123"}
+
+        self.mock_alert_client.find_website_alert_config = mock_alert
+
+        result = asyncio.run(self.router.manage_websites(
+            resource_type="alert",
+            operation="find_website_alert_config",
+            params={"id": "alert-123", "valid_on": "1 Dec 2025, 3:00 PM|IST"}
+        ))
+
+        self.assertIn("results", result)
+        self.assertEqual(captured["valid_on"], 1764581400000)
+
+    def test_alert_valid_on_invalid_returns_elicitation(self):
+        result = asyncio.run(self.router.manage_websites(
+            resource_type="alert",
+            operation="find_website_alert_config",
+            params={"id": "alert-123", "valid_on": "garbage"}
+        ))
+
+        self.assertTrue(result.get("elicitation_needed"))
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertEqual(result["api_error"][0]["field"], "valid_on")
 
     def test_alert_no_params(self):
         """Omitting 'id' triggers a pre-flight elicitation at the router level."""
@@ -1040,11 +1071,11 @@ class TestWebsiteSmartRouterTool(unittest.TestCase):
 
     def test_alert_invalid_numeric_params_use_invalid_param_reason(self):
         restore = self._run_alert("restore", {"id": "alert-1", "created": "-5"})
-        find = self._run_alert("find_website_alert_config", {"id": "alert-1", "valid_on": "yesterday"})
+        find = self._run_alert("find_website_alert_config", {"id": "alert-1", "valid_on": "garbage"})
         missing = self._run_alert("restore", {"id": "alert-1"})
 
         self.assertEqual(restore["reason"], "invalid_param")
-        self.assertEqual(find["reason"], "invalid_param")
+        self.assertEqual(find["reason"], "invalid_time_params")
         self.assertEqual(missing["reason"], "missing_required_params")
 
     def test_router_error_log_omits_payload(self):
@@ -1248,7 +1279,7 @@ class TestWebsiteSmartRouterTool(unittest.TestCase):
         self.mock_alert_client.find_website_alert_config = mock_find
 
         self._run_alert("find_website_alert_config", {"id": "alert-1", "valid_on": "1742349976000"})
-        bad = self._run_alert("find_website_alert_config", {"id": "alert-1", "valid_on": "yesterday"})
+        bad = self._run_alert("find_website_alert_config", {"id": "alert-1", "valid_on": "garbage"})
 
         self.assertEqual(captured["valid_on"], 1742349976000)
         self.assertTrue(any(e["field"] == "valid_on" for e in bad["api_error"]))
@@ -1331,6 +1362,128 @@ class TestWebsiteSmartRouterTool(unittest.TestCase):
 
         self.assertIn("results", result)
         self.assertFalse(result.get("elicitation_needed"))
+
+
+class TestWebsiteTimeFrameHandling(unittest.TestCase):
+    """time_frame.to handling: no 0/null reaches the API and relative/zoned inputs resolve to real instants."""
+
+    GROUP_OP = "get_beacon_groups"
+    LIST_OP = "get_beacons"
+
+    def setUp(self):
+        self.router = WebsiteSmartRouterMCPTool.__new__(WebsiteSmartRouterMCPTool)
+        self.router.read_token = "test_token"
+        self.router.base_url = "https://test.instana.com"
+        self.analyze = MagicMock()
+        self.router.website_analyze_client = self.analyze
+        self.router.website_catalog_client = MagicMock()
+        self.router.website_configuration_client = MagicMock()
+        self.router.website_alert_client = MagicMock()
+        self.captured = {}
+
+        async def capture_groups(*args, **kwargs):
+            self.captured["time_frame"] = kwargs.get("time_frame")
+            return {"groups": []}
+
+        async def capture_list(*args, **kwargs):
+            self.captured["time_frame"] = kwargs.get("time_frame")
+            return {"items": []}
+
+        self.analyze.get_website_beacon_groups = capture_groups
+        self.analyze.get_website_beacons = capture_list
+
+    def _call(self, op, time_frame):
+        if op == self.GROUP_OP:
+            params = {
+                "metrics": [{"metric": "beaconCount", "aggregation": "SUM"}],
+                "group": {"groupbyTag": "beacon.page.name", "groupbyTagEntity": "NOT_APPLICABLE"},
+                "time_frame": time_frame,
+                "beacon_type": "PAGELOAD",
+            }
+        else:
+            params = {"time_frame": time_frame, "beacon_type": "PAGELOAD"}
+        return asyncio.run(self.router.manage_websites(
+            resource_type="analyze", operation=op, params=params))
+
+    def test_to_zero_is_dropped_not_forwarded(self):
+        for op in (self.GROUP_OP, self.LIST_OP):
+            with self.subTest(op=op):
+                result = self._call(op, {"to": 0, "windowSize": 3600000})
+                self.assertNotIn("error", result)
+                self.assertFalse(result.get("elicitation_needed"))
+                self.assertNotIn("to", self.captured["time_frame"])
+                self.assertEqual(self.captured["time_frame"]["windowSize"], 3600000)
+
+    def test_to_none_and_empty_string_are_dropped(self):
+        for empty in (None, ""):
+            with self.subTest(empty=empty):
+                self._call(self.GROUP_OP, {"to": empty, "windowSize": 3600000})
+                self.assertNotIn("to", self.captured["time_frame"])
+
+    def test_omitted_to_is_left_for_the_api_default(self):
+        self._call(self.GROUP_OP, {"windowSize": 3600000})
+        self.assertEqual(self.captured["time_frame"], {"windowSize": 3600000})
+
+    def test_now_resolves_to_current_time(self):
+        for op in (self.GROUP_OP, self.LIST_OP):
+            with self.subTest(op=op):
+                self._call(op, {"to": "now", "windowSize": 3600000})
+                self.assertLess(abs(self.captured["time_frame"]["to"] - utc_now_ms()), 10_000)
+
+    def test_relative_ago_resolves_in_the_past(self):
+        self._call(self.GROUP_OP, {"to": "2 hours ago", "windowSize": 3600000})
+        self.assertLess(abs(self.captured["time_frame"]["to"] - (utc_now_ms() - 7_200_000)), 10_000)
+
+    def test_yesterday_resolves_in_the_past(self):
+        self._call(self.GROUP_OP, {"to": "yesterday", "windowSize": 3600000})
+        self.assertLess(abs(self.captured["time_frame"]["to"] - (utc_now_ms() - 86_400_000)), 10_000)
+
+    def test_inline_timezone_is_honoured(self):
+        self._call(self.GROUP_OP, {"to": "10 March 2026, 2:00 PM IST", "windowSize": 3600000})
+        # 14:00 IST == 08:30 UTC
+        self.assertEqual(self.captured["time_frame"]["to"], 1773131400000)
+
+    def test_pipe_timezone_is_honoured(self):
+        self._call(self.GROUP_OP, {"to": "2026-03-10 14:00:00|IST", "windowSize": 3600000})
+        self.assertEqual(self.captured["time_frame"]["to"], 1773131400000)
+
+    def test_iso_forms_convert_to_the_same_instant(self):
+        for value in ("2026-03-10T08:30:00Z", "2026-03-10T08:30:00.000Z", "2026-03-10T14:00:00+05:30"):
+            with self.subTest(value=value):
+                self._call(self.GROUP_OP, {"to": value, "windowSize": 3600000})
+                self.assertEqual(self.captured["time_frame"]["to"], 1773131400000)
+
+    def test_valid_millisecond_epoch_passes_through(self):
+        self._call(self.GROUP_OP, {"to": 1773131400000, "windowSize": 3600000})
+        self.assertEqual(self.captured["time_frame"]["to"], 1773131400000)
+
+    def test_seconds_epoch_is_rejected_with_unit_hint(self):
+        result = self._call(self.GROUP_OP, {"to": 1773131400, "windowSize": 3600000})
+        self.assertTrue(result.get("elicitation_needed"))
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertIn("seconds", result["message"])
+        self.assertNotIn("time_frame", self.captured)
+
+    def test_negative_epoch_is_rejected(self):
+        result = self._call(self.GROUP_OP, {"to": -5, "windowSize": 3600000})
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertNotIn("time_frame", self.captured)
+
+    def test_garbage_string_is_rejected(self):
+        result = self._call(self.GROUP_OP, {"to": "not a date", "windowSize": 3600000})
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertEqual(result["api_error"][0]["field"], "time_frame.to")
+        self.assertNotIn("time_frame", self.captured)
+
+    def test_absurd_relative_amount_is_rejected(self):
+        result = self._call(self.GROUP_OP, {"to": "99999999999 days ago", "windowSize": 3600000})
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertNotIn("time_frame", self.captured)
+
+    def test_caller_time_frame_is_not_mutated(self):
+        original = {"to": "now", "windowSize": 3600000}
+        self._call(self.GROUP_OP, original)
+        self.assertEqual(original["to"], "now")
 
 
 if __name__ == "__main__":

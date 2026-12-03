@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest  #type: ignore
 
 from src.core.server import MCPState, execute_tool
+from src.core.timestamp_utils import utc_now_ms
 
 
 def create_infrastructure_metrics_client(instana_credentials):
@@ -116,7 +117,8 @@ class TestInfrastructureMetricsE2E:
             plugin = "host"
             query = "entity.type:host"
             # Use a valid time frame and rollup
-            time_frame = {"from": int(datetime.now().timestamp() * 1000) - 3600000, "to": int(datetime.now().timestamp() * 1000)}
+            now_ms = utc_now_ms()
+            time_frame = {"from": now_ms - 3600000, "to": now_ms}
             rollup = 60
             offline = True
 

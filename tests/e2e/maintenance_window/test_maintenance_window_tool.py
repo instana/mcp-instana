@@ -146,7 +146,7 @@ class TestMaintenanceWindowDispatcherE2E:
         assert result["elicitation_needed"] is True
         assert result["reason"] == "invalid_param_type"
         assert result["api_error"][0]["field"] == "start_time"
-        assert "e.g., 1745020800000" in result["api_error"][0]["expected"]
+        assert "<unix_timestamp_milliseconds>" in result["api_error"][0]["expected"]
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
@@ -253,7 +253,7 @@ class TestMaintenanceWindowDispatcherE2E:
         )
 
         assert result["elicitation_needed"] is True
-        assert "cannot be in the past" in result["api_error"][0]["issue"]
+        assert "not a plausible Unix timestamp" in result["api_error"][0]["issue"]
 
 
 class TestMaintenanceWindowCreateE2E:
@@ -471,7 +471,7 @@ class TestMaintenanceWindowCreateE2E:
         )
 
         assert result["elicitation_needed"] is True
-        assert result["reason"] == "invalid_time_params"
+        assert result["reason"] == "invalid_param_type"
         assert result["api_error"][0]["field"] == "start_time"
 
     @pytest.mark.asyncio

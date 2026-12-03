@@ -10,6 +10,8 @@ import unittest
 from functools import wraps
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from src.core.timestamp_utils import utc_now_ms
+
 
 # Create a null handler that will discard all log messages
 class NullHandler(logging.Handler):
@@ -822,6 +824,36 @@ class TestInfrastructureSmartRouterMCPTool(unittest.TestCase):
         self.assertEqual(received["id"], "abc")
         self.assertEqual(received["valid_on"], 1710000000000)
 
+    def test_alert_config_find_valid_on_date_string_converted(self):
+        """valid_on date strings are converted to ms epoch."""
+        received = {}
+
+        async def mock_execute(**kwargs):
+            received.update(kwargs)
+            return {"id": "abc"}
+
+        self.mock_alert_config.execute_alert_config_operation = mock_execute
+
+        asyncio.run(self.router.manage_infrastructure(
+            resource_type="alert_config",
+            operation="find",
+            params={"id": "abc", "valid_on": "1 Dec 2025, 3:00 PM|IST"}
+        ))
+
+        self.assertEqual(received["valid_on"], 1764581400000)
+
+    def test_alert_config_find_valid_on_invalid_returns_elicitation(self):
+        """An unparseable valid_on is rejected before reaching the client."""
+        result = asyncio.run(self.router.manage_infrastructure(
+            resource_type="alert_config",
+            operation="find",
+            params={"id": "abc", "valid_on": "garbage"}
+        ))
+
+        self.assertTrue(result.get("elicitation_needed"))
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertEqual(result["api_error"][0]["field"], "valid_on")
+
     def test_alert_config_find_versions_success(self):
         """Test find_versions routes id to client"""
         received = {}
@@ -1004,6 +1036,159 @@ class TestInfrastructureSmartRouterMCPTool(unittest.TestCase):
 
             self.assertIn("results", result, f"Operation '{op}' did not return results key")
             self.assertEqual(result["operation"], op, f"Operation key mismatch for '{op}'")
+
+
+class TestInfrastructureTimeHandling(unittest.TestCase):
+    """Time handling for the analyze payload and the snapshot/snapshots operations."""
+
+    def setUp(self):
+        TestInfrastructureSmartRouterMCPTool.setUp(self)
+        self.captured = {}
+
+        async def capture_entities(*args, **kwargs):
+            self.captured["time_frame"] = kwargs["payload"].get("timeFrame")
+            return {"items": []}
+
+        async def capture_groups(*args, **kwargs):
+            self.captured["time_frame"] = kwargs["payload"].get("timeFrame")
+            return {"items": []}
+
+        async def capture_snapshot(*args, **kwargs):
+            self.captured.update(kwargs)
+            return {}
+
+        self.mock_analyze.get_entities = capture_entities
+        self.mock_analyze.get_aggregated_entity_groups = capture_groups
+        self.mock_resources.get_snapshot = capture_snapshot
+        self.mock_resources.get_snapshots = capture_snapshot
+
+    # ----- analyze: payload.timeFrame.to -----
+    def _analyze(self, time_frame, group_by=False):
+        payload = {
+            "type": "host",
+            "metrics": [{"metric": "cpu.used", "granularity": 3600000, "aggregation": "MEAN"}],
+            "timeFrame": time_frame,
+        }
+        if group_by:
+            payload["groupBy"] = ["host.name"]
+        return asyncio.run(self.router.manage_infrastructure(
+            resource_type="analyze", operation="get_entities", params={"payload": payload}))
+
+    def _each_analyze_path(self, time_frame):
+        for group_by in (False, True):
+            self.captured.clear()
+            with self.subTest(group_by=group_by):
+                yield self._analyze(time_frame, group_by)
+
+    def test_analyze_to_zero_is_dropped(self):
+        for result in self._each_analyze_path({"to": 0, "windowSize": 3600000}):
+            self.assertNotIn("elicitation_needed", result)
+            self.assertEqual(self.captured["time_frame"], {"windowSize": 3600000})
+
+    def test_analyze_to_none_and_empty_are_dropped(self):
+        for empty in (None, ""):
+            for _ in self._each_analyze_path({"to": empty, "windowSize": 3600000}):
+                self.assertNotIn("to", self.captured["time_frame"])
+
+    def test_analyze_now_and_relative_resolve(self):
+        cases = (("now", 0), ("3 hours ago", 10_800_000), ("yesterday", 86_400_000))
+        for value, offset in cases:
+            for _ in self._each_analyze_path({"to": value, "windowSize": 3600000}):
+                self.assertLess(abs(self.captured["time_frame"]["to"] - (utc_now_ms() - offset)), 10_000)
+
+    def test_analyze_inline_and_iso_forms_resolve_to_same_instant(self):
+        values = ("10 March 2026, 2:00 PM IST", "2026-03-10 14:00:00|IST", "2026-03-10T08:30:00Z",
+                  "2026-03-10T08:30:00.000Z", "2026-03-10T14:00:00+05:30")
+        for value in values:
+            for _ in self._each_analyze_path({"to": value, "windowSize": 3600000}):
+                self.assertEqual(self.captured["time_frame"]["to"], 1773131400000)
+
+    def test_analyze_millisecond_epoch_passes_through(self):
+        for _ in self._each_analyze_path({"to": 1773131400000, "windowSize": 3600000}):
+            self.assertEqual(self.captured["time_frame"]["to"], 1773131400000)
+
+    def test_analyze_bad_values_rejected_before_any_client_call(self):
+        for bad in (1773131400, -5, "not a date", "99999999999 days ago"):
+            for result in self._each_analyze_path({"to": bad, "windowSize": 3600000}):
+                self.assertEqual(result["reason"], "invalid_time_params")
+                self.assertEqual(result["api_error"][0]["field"], "payload.timeFrame.to")
+                self.assertNotIn("time_frame", self.captured)
+
+    # ----- resources: get_snapshot -----
+    def _snapshot(self, **params):
+        return asyncio.run(self.router.manage_infrastructure(
+            resource_type="resources", operation="get_snapshot",
+            params={"snapshot_id": "snap-1", **params}))
+
+    def test_get_snapshot_omitted_to_time_stays_none(self):
+        self._snapshot()
+        self.assertIsNone(self.captured["to_time"])
+
+    def test_get_snapshot_to_time_zero_is_rejected(self):
+        result = self._snapshot(to_time=0)
+        self.assertEqual(result["reason"], "invalid_time_params")
+        self.assertEqual(result["api_error"][0]["field"], "to_time")
+        self.assertNotIn("to_time", self.captured)
+
+    def test_get_snapshot_to_time_resolves(self):
+        for value, expected in (("now", 0), ("2 days ago", 172_800_000)):
+            with self.subTest(value=value):
+                self._snapshot(to_time=value, window_size=3600000)
+                self.assertLess(abs(self.captured["to_time"] - (utc_now_ms() - expected)), 10_000)
+                self.assertEqual(self.captured["window_size"], 3600000)
+
+    def test_get_snapshot_to_time_zone_forms(self):
+        for value in ("10 March 2026, 2:00 PM IST", "2026-03-10 14:00:00|IST", "2026-03-10T08:30:00.000Z"):
+            with self.subTest(value=value):
+                self._snapshot(to_time=value)
+                self.assertEqual(self.captured["to_time"], 1773131400000)
+
+    def test_get_snapshot_rejects_seconds_negative_and_garbage(self):
+        for bad in (1773131400, -1, "", "not a date"):
+            with self.subTest(bad=bad):
+                self.captured.clear()
+                result = self._snapshot(to_time=bad)
+                self.assertEqual(result["reason"], "invalid_time_params")
+                self.assertNotIn("to_time", self.captured)
+
+    # ----- resources: get_snapshots -----
+    def _snapshots(self, **params):
+        return asyncio.run(self.router.manage_infrastructure(
+            resource_type="resources", operation="get_snapshots", params=params))
+
+    def test_get_snapshots_without_times_forwards_none(self):
+        self._snapshots(plugin="host")
+        self.assertIsNone(self.captured["from_time"])
+        self.assertIsNone(self.captured["to_time"])
+
+    def test_get_snapshots_zero_times_are_rejected(self):
+        for field in ("from_time", "to_time"):
+            with self.subTest(field=field):
+                self.captured.clear()
+                result = self._snapshots(**{field: 0})
+                self.assertEqual(result["reason"], "invalid_time_params")
+                self.assertEqual(result["api_error"][0]["field"], field)
+                self.assertNotIn("from_time", self.captured)
+
+    def test_get_snapshots_relative_range(self):
+        self._snapshots(from_time="2 hours ago", to_time="now")
+        self.assertLess(abs(self.captured["from_time"] - (utc_now_ms() - 7_200_000)), 10_000)
+        self.assertLess(abs(self.captured["to_time"] - utc_now_ms()), 10_000)
+
+    def test_get_snapshots_zoned_range(self):
+        self._snapshots(from_time="2026-03-10 13:00:00|IST", to_time="10 March 2026, 2:00 PM IST")
+        self.assertEqual(self.captured["from_time"], 1773131400000 - 3_600_000)
+        self.assertEqual(self.captured["to_time"], 1773131400000)
+
+    def test_get_snapshots_rejects_seconds_epoch_and_garbage(self):
+        for field in ("from_time", "to_time"):
+            for bad in (1773131400, "not a date"):
+                with self.subTest(field=field, bad=bad):
+                    self.captured.clear()
+                    result = self._snapshots(**{field: bad})
+                    self.assertEqual(result["reason"], "invalid_time_params")
+                    self.assertEqual(result["api_error"][0]["field"], field)
+                    self.assertNotIn("from_time", self.captured)
 
 
 if __name__ == '__main__':

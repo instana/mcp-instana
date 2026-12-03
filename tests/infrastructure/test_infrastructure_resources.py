@@ -586,5 +586,86 @@ class TestSdkTimeoutHandling(unittest.TestCase):
         self.mock_keepalive.assert_called_once()
 
 
+class TestInfrastructureResourcesTimeDefaults(unittest.TestCase):
+    """Dynamic time defaults for get_snapshots / post_snapshots: never 0/None/1970."""
+
+    NOW = 1773131400000  # 2026-03-10 08:30:00 UTC
+    HOUR = 3600000
+    CLOCK = "src.infrastructure.infrastructure_resources.utc_now_ms"
+
+    def setUp(self):
+        TestInfrastructureResourcesMCPTools.setUp(self)
+        self.resources_api.get_snapshots.return_value = {"items": []}
+        response = MagicMock()
+        response.status = 200
+        response.data = b'{"items": []}'
+        self.resources_api.post_snapshots_without_preload_content.return_value = response
+
+    def _get(self, **kwargs):
+        with patch(self.CLOCK, return_value=self.NOW):
+            asyncio.run(self.client.get_snapshots(plugin="host", **kwargs))
+        return self.resources_api.get_snapshots.call_args.kwargs
+
+    def _post(self, **kwargs):
+        with patch(self.CLOCK, return_value=self.NOW):
+            asyncio.run(self.client.post_snapshots(snapshot_ids=["s1"], **kwargs))
+        query = self.resources_api.post_snapshots_without_preload_content.call_args.kwargs["get_snapshots_query"]
+        return query.timeFrame.__dict__
+
+    # ----- get_snapshots -----
+    def test_get_snapshots_defaults_to_last_hour_ending_now(self):
+        kw = self._get()
+        self.assertEqual(kw["to"], self.NOW)
+        self.assertEqual(kw["window_size"], self.HOUR)
+
+    def test_get_snapshots_to_only_uses_one_hour_window(self):
+        to = self.NOW - 86_400_000
+        kw = self._get(to_time=to)
+        self.assertEqual((kw["to"], kw["window_size"]), (to, self.HOUR))
+
+    def test_get_snapshots_from_only_ends_now(self):
+        kw = self._get(from_time=self.NOW - 7_200_000)
+        self.assertEqual((kw["to"], kw["window_size"]), (self.NOW, 7_200_000))
+
+    def test_get_snapshots_explicit_range_window_is_to_minus_from(self):
+        kw = self._get(from_time=1773127800000, to_time=1773131400000)
+        self.assertEqual((kw["to"], kw["window_size"]), (1773131400000, 3_600_000))
+
+    def test_get_snapshots_zero_times_are_treated_as_omitted_not_1970(self):
+        kw = self._get(from_time=0, to_time=0)
+        self.assertEqual((kw["to"], kw["window_size"]), (self.NOW, self.HOUR))
+
+    def test_get_snapshots_never_sends_epoch_zero_or_none(self):
+        for kwargs in ({}, {"from_time": 0}, {"to_time": 0}, {"from_time": None, "to_time": None}):
+            with self.subTest(kwargs=kwargs):
+                kw = self._get(**kwargs)
+                self.assertGreater(kw["to"], 1_700_000_000_000)
+                self.assertGreater(kw["window_size"], 0)
+
+    def test_get_snapshots_default_follows_the_clock(self):
+        first = self._get()["to"]
+        with patch(self.CLOCK, return_value=self.NOW + 60_000):
+            asyncio.run(self.client.get_snapshots(plugin="host"))
+        second = self.resources_api.get_snapshots.call_args.kwargs["to"]
+        self.assertEqual(second - first, 60_000)
+
+    # ----- post_snapshots -----
+    def test_post_snapshots_defaults_to_last_hour_ending_now(self):
+        self.assertEqual(self._post(), {"to": self.NOW, "windowSize": self.HOUR})
+
+    def test_post_snapshots_zero_to_time_is_treated_as_omitted(self):
+        self.assertEqual(self._post(to_time=0), {"to": self.NOW, "windowSize": self.HOUR})
+
+    def test_post_snapshots_zero_window_size_falls_back_to_one_hour(self):
+        self.assertEqual(self._post(window_size=0), {"to": self.NOW, "windowSize": self.HOUR})
+
+    def test_post_snapshots_explicit_values_pass_through(self):
+        self.assertEqual(self._post(to_time=1773127800000, window_size=900000),
+                         {"to": 1773127800000, "windowSize": 900000})
+
+    def test_post_snapshots_window_only_ends_now(self):
+        self.assertEqual(self._post(window_size=600000), {"to": self.NOW, "windowSize": 600000})
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -8,7 +8,6 @@ import logging
 import os
 import sys
 import unittest
-from datetime import datetime
 from functools import wraps
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -269,13 +268,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertIn("error", result)
         self.assertIn(event_id, result["error"])
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_kubernetes_info_events_with_defaults(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1773151200000)
+    def test_get_kubernetes_info_events_with_defaults(self, mock_utc_now_ms):
         """Test get_kubernetes_info_events with default parameters"""
-        # Set up the mock datetime
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-        mock_datetime.now = MagicMock(return_value=mock_now)
 
         # Set up the mock response
         mock_event1 = MagicMock()
@@ -306,7 +301,7 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
         # Check that the mock was called with the correct arguments
         # When no time params provided, _build_time_params uses var_from/to (default 10 min window)
-        expected_to_time = 1000 * 1000  # Convert seconds to milliseconds
+        expected_to_time = 1773151200 * 1000  # Convert seconds to milliseconds
         expected_from_time = expected_to_time - (10 * 60 * 1000)  # 10 minutes earlier
 
         self.events_api.kubernetes_info_events.assert_called_once_with(
@@ -332,13 +327,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertEqual(problem_analyses[0]["details"], ["Pod crashed due to OOM"])
         self.assertEqual(problem_analyses[0]["fix_suggestions"], ["Increase memory limits"])
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_kubernetes_info_events_with_time_range(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1773151200000)
+    def test_get_kubernetes_info_events_with_time_range(self, mock_utc_now_ms):
         """Test get_kubernetes_info_events with natural language time range"""
-        # Set up the mock datetime
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-        mock_datetime.now = MagicMock(return_value=mock_now)
 
         # Set up the mock response (empty list for simplicity)
         self.events_api.kubernetes_info_events = MagicMock(return_value=[])
@@ -374,14 +365,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertTrue("error" in result or result.get("elicitation_needed"))
         self.assertIn("Failed to get Kubernetes info events", (result.get("error") or result.get("message", "")))
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_kubernetes_info_events_with_empty_result(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1773151200000)
+    def test_get_kubernetes_info_events_with_empty_result(self, mock_utc_now_ms):
         """Test get_kubernetes_info_events with empty result"""
-        # Set up the mock datetime
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *args: datetime.fromtimestamp(ts))
 
         # Set up the mock response as empty list
         self.events_api.kubernetes_info_events = MagicMock(return_value=[])
@@ -395,13 +381,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertIn("time_range", result)
         self.assertEqual(result["events_count"], 0)
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_agent_monitoring_events_with_defaults(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1773151200000)
+    def test_get_agent_monitoring_events_with_defaults(self, mock_utc_now_ms):
         """Test get_agent_monitoring_events with default parameters"""
-        # Set up the mock datetime
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-        mock_datetime.now = MagicMock(return_value=mock_now)
 
         # Set up the mock response
         mock_event1 = MagicMock()
@@ -434,7 +416,7 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
         # Check that the mock was called with the correct arguments
         # When no time params provided, _build_time_params uses var_from/to (default 10 min window)
-        expected_to_time = 1000 * 1000  # Convert seconds to milliseconds
+        expected_to_time = 1773151200 * 1000  # Convert seconds to milliseconds
         expected_from_time = expected_to_time - (10 * 60 * 1000)  # 10 minutes earlier
 
         self.events_api.agent_monitoring_events.assert_called_once_with(
@@ -459,13 +441,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertEqual(len(problem_analyses[0]["affected_entities"]), 2)
         self.assertEqual(problem_analyses[0]["entity_types"], ["host"])
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_agent_monitoring_events_with_time_range(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1773151200000)
+    def test_get_agent_monitoring_events_with_time_range(self, mock_utc_now_ms):
         """Test get_agent_monitoring_events with natural language time range"""
-        # Set up the mock datetime
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-        mock_datetime.now = MagicMock(return_value=mock_now)
 
         # Set up the mock response (empty list for simplicity)
         self.events_api.get_events.return_value = []
@@ -497,14 +475,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertTrue("error" in result or result.get("elicitation_needed"))
         self.assertIn("Failed to get agent monitoring events", (result.get("error") or result.get("message", "")))
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_agent_monitoring_events_with_empty_result(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1773151200000)
+    def test_get_agent_monitoring_events_with_empty_result(self, mock_utc_now_ms):
         """Test get_agent_monitoring_events with empty result"""
-        # Set up the mock datetime
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *args: datetime.fromtimestamp(ts))
 
         # Set up the mock response as empty list
         self.events_api.agent_monitoring_events = MagicMock(return_value=[])
@@ -518,13 +491,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertIn("time_range", result)
         self.assertEqual(result["events_count"], 0)
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_kubernetes_info_events_with_various_time_ranges(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1773151200000)
+    def test_get_kubernetes_info_events_with_various_time_ranges(self, mock_utc_now_ms):
         """Test get_kubernetes_info_events with various time range formats"""
-        # Set up the mock datetime
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-        mock_datetime.now = MagicMock(return_value=mock_now)
 
         # Set up the mock response (empty list for simplicity)
         self.events_api.kubernetes_info_events = MagicMock(return_value=[])
@@ -563,13 +532,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
             self.assertIsNone(call_kwargs["filter_event_updates"])
             self.assertIsNone(call_kwargs["exclude_triggered_before"])
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_agent_monitoring_events_with_problem_no_prefix(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1773151200000)
+    def test_get_agent_monitoring_events_with_problem_no_prefix(self, mock_utc_now_ms):
         """Test get_agent_monitoring_events with problem field that doesn't have the 'Monitoring issue:' prefix"""
-        # Set up the mock datetime
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-        mock_datetime.now = MagicMock(return_value=mock_now)
 
         # Set up the mock response
         mock_event = MagicMock()
@@ -598,13 +563,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         high_cpu_analysis = next((p for p in problem_analyses if p["problem"] == "High CPU" or p["problem"] == "Monitoring issue: High CPU"), None)
         self.assertIsNotNone(high_cpu_analysis, "High CPU problem analysis not found")
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_agent_monitoring_events_with_non_list_result(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1773151200000)
+    def test_get_agent_monitoring_events_with_non_list_result(self, mock_utc_now_ms):
         """Test get_agent_monitoring_events with non-list result"""
-        # Set up the mock datetime
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-        mock_datetime.now = MagicMock(return_value=mock_now)
 
         # Set up the mock response as a single object (not a list)
         mock_event = MagicMock()
@@ -782,17 +743,12 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_process_time_range_with_unusual_time_range(self):
         """Test _process_time_range method with unusual time range format"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Call the method with unusual time range
             result_from_time, result_to_time = self.client._process_time_range("last century", None, None)
 
             # Check that default values were used (10 minutes)
-            expected_to_time = 1000 * 1000  # Convert seconds to milliseconds
+            expected_to_time = 1773151200 * 1000  # Convert seconds to milliseconds
             expected_from_time = expected_to_time - (10 * 60 * 1000)  # 10 minutes earlier
 
             self.assertEqual(result_from_time, expected_from_time)
@@ -800,13 +756,7 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_get_kubernetes_info_events_with_non_dict_event(self):
         """Test get_kubernetes_info_events with non-dictionary event"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-            mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *args: datetime.fromtimestamp(ts))
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Create a mock event that is not a dictionary and doesn't have to_dict
             class CustomEvent:
                 pass
@@ -825,13 +775,7 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_get_kubernetes_info_events_with_many_namespaces(self):
         """Test get_kubernetes_info_events with many namespaces"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-            mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *args: datetime.fromtimestamp(ts))
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Create mock events with many namespaces
             mock_events = []
             for i in range(10):
@@ -857,18 +801,12 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_get_agent_monitoring_events_with_default_from_time(self):
         """Test get_agent_monitoring_events with default from_time"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-            mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *args: datetime.fromtimestamp(ts))
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Set up the mock response
             self.events_api.agent_monitoring_events.return_value = []
 
             # Call the method with only to_time
-            to_time = 1000 * 1000  # 1000 seconds in milliseconds
+            to_time = 1773151200 * 1000  # 2026-03-10 14:00:00 UTC in milliseconds
             # Result not needed as we're checking the mock call
             _ = asyncio.run(self.client.get_agent_monitoring_events(to_time=to_time))
 
@@ -881,13 +819,7 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_get_agent_monitoring_events_with_non_dict_event(self):
         """Test get_agent_monitoring_events with non-dictionary event"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-            mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *args: datetime.fromtimestamp(ts))
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Create a mock event that is not a dictionary and doesn't have to_dict
             class CustomEvent:
                 pass
@@ -906,13 +838,7 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_get_agent_monitoring_events_with_many_entities(self):
         """Test get_agent_monitoring_events with many entities"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-            mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *args: datetime.fromtimestamp(ts))
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Create mock events with many entities
             mock_events = []
             for i in range(10):
@@ -979,17 +905,12 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_process_time_range_with_hour_format(self):
         """Test _process_time_range method with hour format"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Call the method with hour format
             from_time, to_time = self.client._process_time_range("last 5 hours", None, None)
 
             # Check that the correct values were calculated
-            expected_to_time = 1000 * 1000  # Convert seconds to milliseconds
+            expected_to_time = 1773151200 * 1000  # Convert seconds to milliseconds
             expected_from_time = expected_to_time - (5 * 60 * 60 * 1000)  # 5 hours earlier
 
             self.assertEqual(from_time, expected_from_time)
@@ -997,17 +918,12 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_process_time_range_with_day_format(self):
         """Test _process_time_range method with day format"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Call the method with day format
             from_time, to_time = self.client._process_time_range("last 3 days", None, None)
 
             # Check that the correct values were calculated
-            expected_to_time = 1000 * 1000  # Convert seconds to milliseconds
+            expected_to_time = 1773151200 * 1000  # Convert seconds to milliseconds
             expected_from_time = expected_to_time - (3 * 24 * 60 * 60 * 1000)  # 3 days earlier
 
             self.assertEqual(from_time, expected_from_time)
@@ -1015,17 +931,12 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_process_time_range_with_week_format(self):
         """Test _process_time_range method with week format"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Call the method with week format
             from_time, to_time = self.client._process_time_range("last 2 weeks", None, None)
 
             # Check that the correct values were calculated
-            expected_to_time = 1000 * 1000  # Convert seconds to milliseconds
+            expected_to_time = 1773151200 * 1000  # Convert seconds to milliseconds
             expected_from_time = expected_to_time - (2 * 7 * 24 * 60 * 60 * 1000)  # 2 weeks earlier
 
             self.assertEqual(from_time, expected_from_time)
@@ -1033,17 +944,12 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_process_time_range_with_month_format(self):
         """Test _process_time_range method with month format"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Call the method with month format
             from_time, to_time = self.client._process_time_range("last 1 month", None, None)
 
             # Check that the correct values were calculated
-            expected_to_time = 1000 * 1000  # Convert seconds to milliseconds
+            expected_to_time = 1773151200 * 1000  # Convert seconds to milliseconds
             expected_from_time = expected_to_time - (1 * 30 * 24 * 60 * 60 * 1000)  # 1 month earlier
 
             self.assertEqual(from_time, expected_from_time)
@@ -1051,17 +957,12 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_process_time_range_with_few_hours_format(self):
         """Test _process_time_range method with 'few hours' format"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Call the method with 'few hours' format
             from_time, to_time = self.client._process_time_range("last few hours", None, None)
 
             # Check that default values were used (10 minutes)
-            expected_to_time = 1000 * 1000  # Convert seconds to milliseconds
+            expected_to_time = 1773151200 * 1000  # Convert seconds to milliseconds
             expected_from_time = expected_to_time - (10 * 60 * 1000)  # 10 minutes earlier
 
             self.assertEqual(from_time, expected_from_time)
@@ -1069,12 +970,7 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_process_time_range_with_only_to_time(self):
         """Test _process_time_range method with only to_time provided"""
-        # Set up the mock datetime
-        with patch('src.event.events_tools.datetime') as mock_datetime:
-            mock_now = MagicMock()
-            mock_now.timestamp = MagicMock(return_value=1000)  # 1000 seconds since epoch
-            mock_datetime.now = MagicMock(return_value=mock_now)
-
+        with patch('src.event.events_tools.utc_now_ms', return_value=1773151200000):
             # Call the method with only to_time
             to_time_value = 500000
             from_time, to_time = self.client._process_time_range(None, None, to_time_value)
@@ -1085,14 +981,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
             self.assertEqual(from_time, expected_from_time)
             self.assertEqual(to_time, to_time_value)
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_filters_entity_type_from_entity_type_field(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1000000)
+    def test_get_events_filters_entity_type_from_entity_type_field(self, mock_utc_now_ms):
         """Test get_events with entity_type filter using top-level entityType field."""
-        # Set up mock datetime for time range
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *args: datetime.fromtimestamp(ts))
 
         # Prepare API response with entityType at root level
         body = b'''[
@@ -1174,56 +1065,56 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
     def test_calculate_age_just_now(self):
         """Test _calculate_age for very recent events."""
-        from datetime import datetime
-        current_time_ms = int(datetime.now().timestamp() * 1000)
+        from src.core.timestamp_utils import utc_now_ms
+        current_time_ms = utc_now_ms()
         start_ms = current_time_ms - 30000  # 30 seconds ago
         result = self.client._calculate_age(start_ms)
         self.assertEqual(result, "just now")
 
     def test_calculate_age_single_minute(self):
         """Test _calculate_age for 1 minute ago."""
-        from datetime import datetime
-        current_time_ms = int(datetime.now().timestamp() * 1000)
+        from src.core.timestamp_utils import utc_now_ms
+        current_time_ms = utc_now_ms()
         start_ms = current_time_ms - (60 * 1000)  # 1 minute ago
         result = self.client._calculate_age(start_ms)
         self.assertEqual(result, "1 minute ago")
 
     def test_calculate_age_multiple_minutes(self):
         """Test _calculate_age for multiple minutes ago."""
-        from datetime import datetime
-        current_time_ms = int(datetime.now().timestamp() * 1000)
+        from src.core.timestamp_utils import utc_now_ms
+        current_time_ms = utc_now_ms()
         start_ms = current_time_ms - (45 * 60 * 1000)  # 45 minutes ago
         result = self.client._calculate_age(start_ms)
         self.assertEqual(result, "45 minutes ago")
 
     def test_calculate_age_single_hour(self):
         """Test _calculate_age for 1 hour ago."""
-        from datetime import datetime
-        current_time_ms = int(datetime.now().timestamp() * 1000)
+        from src.core.timestamp_utils import utc_now_ms
+        current_time_ms = utc_now_ms()
         start_ms = current_time_ms - (3600 * 1000)  # 1 hour ago
         result = self.client._calculate_age(start_ms)
         self.assertEqual(result, "1 hour ago")
 
     def test_calculate_age_multiple_hours(self):
         """Test _calculate_age for multiple hours ago."""
-        from datetime import datetime
-        current_time_ms = int(datetime.now().timestamp() * 1000)
+        from src.core.timestamp_utils import utc_now_ms
+        current_time_ms = utc_now_ms()
         start_ms = current_time_ms - (5 * 3600 * 1000)  # 5 hours ago
         result = self.client._calculate_age(start_ms)
         self.assertEqual(result, "5 hours ago")
 
     def test_calculate_age_single_day(self):
         """Test _calculate_age for 1 day ago."""
-        from datetime import datetime
-        current_time_ms = int(datetime.now().timestamp() * 1000)
+        from src.core.timestamp_utils import utc_now_ms
+        current_time_ms = utc_now_ms()
         start_ms = current_time_ms - (86400 * 1000)  # 1 day ago
         result = self.client._calculate_age(start_ms)
         self.assertEqual(result, "1 day ago")
 
     def test_calculate_age_multiple_days(self):
         """Test _calculate_age for multiple days ago."""
-        from datetime import datetime
-        current_time_ms = int(datetime.now().timestamp() * 1000)
+        from src.core.timestamp_utils import utc_now_ms
+        current_time_ms = utc_now_ms()
         start_ms = current_time_ms - (7 * 86400 * 1000)  # 7 days ago
         result = self.client._calculate_age(start_ms)
         self.assertEqual(result, "7 days ago")
@@ -1882,13 +1773,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         result = self.client._optimize_and_limit([], f=f, max_events=50)
         self.assertEqual(result, [])
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_success_with_no_filters(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_success_with_no_filters(self, mock_utc_now_ms):
         """get_events with empty filters should return events from API."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         mock_response = make_streaming_response(
             b'[{"eventId": "e1", "type": "incident", "state": "open", "start": 1699900000000}]'
@@ -1903,13 +1790,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertEqual(result["total_events"], 1)
         self.assertEqual(result["events_returned"], 1)
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_with_invalid_event_type_filter(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_with_invalid_event_type_filter(self, mock_utc_now_ms):
         """get_events with invalid event_type_filters should return an elicitation dict."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         result = asyncio.run(self.client.get_events(filters={
             "event_type_filters": ["INVALID"]
@@ -1918,13 +1801,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertTrue(result.get("elicitation_needed"))
         self.assertTrue(any("INVALID" in e for e in result["api_error"]))
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_applies_state_filter(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_applies_state_filter(self, mock_utc_now_ms):
         """get_events should apply state filter correctly."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         mock_response = make_streaming_response(b'''[
             {"eventId": "e1", "state": "open", "type": "incident", "start": 1699900000000},
@@ -1937,13 +1816,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertEqual(result["total_events"], 2)  # raw API count, filtering happens in single pass
         self.assertEqual(result["events_returned"], 1)
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_applies_rca_filter(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_applies_rca_filter(self, mock_utc_now_ms):
         """get_events should filter events by RCA availability."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         body = b'''[
             {"eventId": "e1", "probableCause": {"found": true}, "type": "incident", "start": 1699900000000},
@@ -1961,13 +1836,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         result_without_rca = asyncio.run(self.client.get_events(filters={"rca": False}))
         self.assertEqual(result_without_rca["total_events"], 3)  # raw API count
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_applies_severity_filter(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_applies_severity_filter(self, mock_utc_now_ms):
         """get_events should filter by severity."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         mock_response = make_streaming_response(b'''[
             {"eventId": "e1", "severity": 10, "type": "incident", "start": 1699900000000},
@@ -1979,13 +1850,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
         self.assertEqual(result["total_events"], 2)  # raw API count
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_api_error_returns_error(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_api_error_returns_error(self, mock_utc_now_ms):
         """get_events should return error dict on API failure."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         self.events_api.get_events_without_preload_content = AsyncMock(side_effect=Exception("API failure"))
 
@@ -1993,13 +1860,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
         self.assertIn("error", result)
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_none_filters_treated_as_empty(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_none_filters_treated_as_empty(self, mock_utc_now_ms):
         """get_events with filters=None should behave the same as filters={}."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         mock_response = make_streaming_response(b'[]')
         self.events_api.get_events_without_preload_content = AsyncMock(return_value=mock_response)
@@ -2009,13 +1872,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertIn("events", result)
         self.assertEqual(result["events_returned"], 0)
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_applies_max_events_limit(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_applies_max_events_limit(self, mock_utc_now_ms):
         """get_events should limit the returned events to max_events."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         events_data = [{"eventId": f"e{i}", "type": "incident", "start": 1699900000000 + i}
                        for i in range(10)]
@@ -2028,13 +1887,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertEqual(result["events_returned"], 3)
         self.assertEqual(result["total_events"], 10)
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_applies_problem_filter(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_applies_problem_filter(self, mock_utc_now_ms):
         """get_events should filter events by problem text."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         mock_response = make_streaming_response(b'''[
             {"eventId": "e1", "problem": "memory usage high", "type": "issue", "start": 1699900000000},
@@ -2046,13 +1901,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
         self.assertEqual(result["total_events"], 2)  # raw API count
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_applies_entity_name_filter(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_applies_entity_name_filter(self, mock_utc_now_ms):
         """get_events should filter by entity name (partial match)."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         mock_response = make_streaming_response(b'''[
             {"eventId": "e1", "entityName": "Kubernetes Pod", "type": "incident", "start": 1699900000000},
@@ -2064,13 +1915,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
         self.assertEqual(result["total_events"], 2)  # raw API count
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_applies_entity_label_filter(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_applies_entity_label_filter(self, mock_utc_now_ms):
         """get_events should filter by entity label (partial match)."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         mock_response = make_streaming_response(b'''[
             {"eventId": "e1", "entityLabel": "pod/payment-service-abc", "type": "incident", "start": 1699900000000},
@@ -2082,13 +1929,9 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
 
         self.assertEqual(result["total_events"], 2)  # raw API count
 
-    @patch('src.event.events_tools.datetime')
-    def test_get_events_applies_event_specification_id_filter(self, mock_datetime):
+    @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
+    def test_get_events_applies_event_specification_id_filter(self, mock_utc_now_ms):
         """get_events should filter by event specification ID (combined with another filter to bypass early return)."""
-        mock_now = MagicMock()
-        mock_now.timestamp = MagicMock(return_value=1700000000)
-        mock_datetime.now = MagicMock(return_value=mock_now)
-        mock_datetime.fromtimestamp = MagicMock(side_effect=lambda ts, *a: datetime.fromtimestamp(ts))
 
         mock_response = make_streaming_response(b'''[
             {"eventId": "e1", "eventSpecificationId": "spec-001", "state": "open", "type": "incident", "start": 1699900000000},

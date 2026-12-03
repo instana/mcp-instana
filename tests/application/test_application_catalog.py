@@ -9,6 +9,8 @@ import unittest
 from functools import wraps
 from unittest.mock import MagicMock, patch
 
+from src.core.timestamp_utils import utc_now_ms
+
 
 # Create a null handler that will discard all log messages
 class NullHandler(logging.Handler):
@@ -114,13 +116,9 @@ class TestApplicationCatalogMCPTools(unittest.TestCase):
         self.assertEqual(self.client.read_token, self.read_token)
         self.assertEqual(self.client.base_url, self.base_url)
 
-    @patch('src.application.application_catalog.datetime')
-    def test_get_application_tag_catalog_with_defaults(self, mock_datetime):
+    @patch('src.application.application_catalog.utc_now_ms', return_value=1672574400000)
+    def test_get_application_tag_catalog_with_defaults(self, mock_utc_now_ms):
         """Test get_application_tag_catalog with default parameters"""
-        # Set up the mock datetime
-        from datetime import datetime
-        mock_now = datetime(2023, 1, 1, 12, 0, 0)
-        mock_datetime.now.return_value = mock_now
 
         # Set up the mock response
         mock_response = MagicMock()
@@ -286,6 +284,41 @@ class TestApplicationCatalogMCPTools(unittest.TestCase):
         self.assertIn("error", result)
         self.assertIn("Failed to get application metric catalog", result["error"])
         self.assertIn("Test error", result["error"])
+
+
+class TestApplicationCatalogVarFrom(unittest.TestCase):
+    """var_from must never reach the SDK as 0/None (which would mean 1970 or no lookback)."""
+
+    def setUp(self):
+        TestApplicationCatalogMCPTools.setUp(self)
+        response = MagicMock()
+        response.data = b'{"tagTree": []}'
+        self.sdk = MagicMock(return_value=response)
+        self.client.catalog_api.get_application_tag_catalog_without_preload_content = self.sdk
+
+    def _sent_var_from(self, **kwargs):
+        asyncio.run(self.client.get_application_tag_catalog(use_case="GROUPING", data_source="CALLS", **kwargs))
+        return self.sdk.call_args.kwargs["var_from"]
+
+    def test_omitted_var_from_defaults_to_one_hour_ago(self):
+        sent = self._sent_var_from()
+        self.assertLess(abs(sent - (utc_now_ms() - 3_600_000)), 10_000)
+
+    def test_none_var_from_defaults_to_one_hour_ago(self):
+        sent = self._sent_var_from(var_from=None)
+        self.assertLess(abs(sent - (utc_now_ms() - 3_600_000)), 10_000)
+
+    def test_zero_var_from_is_replaced_not_sent_as_1970(self):
+        sent = self._sent_var_from(var_from=0)
+        self.assertGreater(sent, 1_700_000_000_000)
+        self.assertLess(abs(sent - (utc_now_ms() - 3_600_000)), 10_000)
+
+    def test_default_follows_the_clock(self):
+        with patch("src.application.application_catalog.utc_now_ms", return_value=2_000_000_000_000):
+            self.assertEqual(self._sent_var_from(), 2_000_000_000_000 - 3_600_000)
+
+    def test_explicit_var_from_is_passed_through_unchanged(self):
+        self.assertEqual(self._sent_var_from(var_from=1773131400000), 1773131400000)
 
 
 if __name__ == '__main__':

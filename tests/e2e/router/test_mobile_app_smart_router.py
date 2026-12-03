@@ -339,7 +339,7 @@ class TestMobileAppSmartRouterE2E:
         result = await router.manage_mobile_apps(
             resource_type="session",
             operation="get_session_beacons",
-            params={"session_id": "s-1", "timestamp": 1},
+            params={"session_id": "s-1", "timestamp": 1773931620000},
         )
         assert "down" in result["error"]
         assert result["resource_type"] == "session"

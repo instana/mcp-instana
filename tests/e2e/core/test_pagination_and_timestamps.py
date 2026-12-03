@@ -122,10 +122,10 @@ class TestTimestampUtilsE2E:
 
     @pytest.mark.asyncio
     @pytest.mark.mocked
-    async def test_current_timestamp_invalid_timezone_falls_back_to_utc(self):
+    async def test_current_timestamp_invalid_timezone_returns_error(self):
         result = get_current_timestamp(timezone="Mars/Olympus")
-        assert result["success"] is True
-        assert result["timezone"] == "Mars/Olympus"
+        assert "error" in result
+        assert "Mars/Olympus" in result["error"]
 
     @pytest.mark.asyncio
     @pytest.mark.mocked

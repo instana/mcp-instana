@@ -667,6 +667,90 @@ class TestSdkTimeoutHandling(unittest.TestCase):
         self.mock_keepalive.assert_called_once()
 
 
+class TestSLOCorrectionStartTimeConversion(unittest.TestCase):
+    """startTime handling in create/update: numeric values become UTC datetimes; implausible ones are rejected."""
+
+    NOW_MS = 1773131400000  # 2026-03-10 08:30:00 UTC
+
+    def setUp(self):
+        TestSLOCorrectionMCPTools.setUp(self)
+        response = MagicMock()
+        response.status = 200
+        response.data = json.dumps({"id": "corr-1", "name": "c"}).encode("utf-8")
+        self.mock_api.create_slo_correction_window_config_without_preload_content.return_value = response
+        self.mock_api.update_slo_correction_window_config_without_preload_content.return_value = response
+
+    def _payload(self, start_time):
+        return {
+            "name": "c",
+            "sloIds": ["slo-1"],
+            "scheduling": {"duration": 2, "durationUnit": "hour", "startTime": start_time},
+        }
+
+    def _run(self, operation, start_time):
+        """Run create/update; return (result, kwargs passed to CorrectionScheduling or None)."""
+        with patch("src.slo.slo_correction_configuration.CorrectionScheduling") as sched, \
+                patch("src.slo.slo_correction_configuration.CorrectionConfiguration"):
+            if operation == "create":
+                result = asyncio.run(self.client.create_correction(payload=self._payload(start_time)))
+            else:
+                result = asyncio.run(self.client.update_correction(id="corr-1", payload=self._payload(start_time)))
+        kwargs = sched.call_args.kwargs if sched.called else None
+        return result, kwargs
+
+    def test_millisecond_epoch_becomes_aware_utc_datetime(self):
+        for op in ("create", "update"):
+            with self.subTest(op=op):
+                result, kwargs = self._run(op, self.NOW_MS)
+                self.assertTrue(result.get("success"), result)
+                start = kwargs["startTime"]
+                self.assertEqual(start, datetime(2026, 3, 10, 8, 30, tzinfo=timezone.utc))
+                self.assertEqual(start.utcoffset().total_seconds(), 0)
+
+    def test_float_millisecond_epoch_is_converted(self):
+        for op in ("create", "update"):
+            with self.subTest(op=op):
+                result, kwargs = self._run(op, float(self.NOW_MS))
+                self.assertTrue(result.get("success"), result)
+                self.assertEqual(kwargs["startTime"], datetime(2026, 3, 10, 8, 30, tzinfo=timezone.utc))
+
+    def test_epoch_zero_is_rejected_not_sent_as_1970(self):
+        for op in ("create", "update"):
+            with self.subTest(op=op):
+                result, kwargs = self._run(op, 0)
+                self.assertIn("error", result)
+                self.assertIn("plausible", result["error"])
+                self.assertIsNone(kwargs)
+
+    def test_seconds_epoch_is_rejected(self):
+        for op in ("create", "update"):
+            with self.subTest(op=op):
+                result, kwargs = self._run(op, self.NOW_MS // 1000)
+                self.assertIn("error", result)
+                self.assertIsNone(kwargs)
+
+    def test_negative_epoch_is_rejected(self):
+        for op in ("create", "update"):
+            with self.subTest(op=op):
+                result, kwargs = self._run(op, -1)
+                self.assertIn("error", result)
+                self.assertIsNone(kwargs)
+
+    def test_rejected_values_never_reach_the_api(self):
+        for bad in (0, -1, self.NOW_MS // 1000):
+            self._run("create", bad)
+            self._run("update", bad)
+        self.mock_api.create_slo_correction_window_config_without_preload_content.assert_not_called()
+        self.mock_api.update_slo_correction_window_config_without_preload_content.assert_not_called()
+
+    def test_string_start_time_is_passed_through_untouched(self):
+        # Strings are normalised by the router before they get here; the tool must not alter them.
+        for op in ("create", "update"):
+            with self.subTest(op=op):
+                _, kwargs = self._run(op, "2026-03-10 14:00:00|IST")
+                self.assertEqual(kwargs["startTime"], "2026-03-10 14:00:00|IST")
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -10,6 +10,8 @@ import unittest
 from functools import wraps
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from src.core.timestamp_utils import utc_now_ms
+
 
 # Create a null handler that will discard all log messages
 class NullHandler(logging.Handler):
@@ -302,6 +304,92 @@ class TestAutomationSmartRouterMCPTool(unittest.TestCase):
 
         self.assertTrue("error" in result or result.get("elicitation_needed"))
         self.assertIn("Test error", str((result.get("error") or result.get("message", ""))))
+
+
+class TestAutomationTimeHandling(unittest.TestCase):
+    """The 'to' parameter across catalog get_action_matches_by_id_and_time_window and history list/get_details."""
+
+    PATHS = (
+        ("catalog", "get_action_matches_by_id_and_time_window", {"application_id": "app-1"}),
+        ("history", "list", {}),
+        ("history", "get_details", {"action_instance_id": "inst-1"}),
+    )
+
+    def setUp(self):
+        TestAutomationSmartRouterMCPTool.setUp(self)
+        self.captured = {}
+
+        async def capture_catalog(*args, **kwargs):
+            self.captured.clear()
+            self.captured["to"] = kwargs["to"]
+            return {}
+
+        async def capture_list(*args, **kwargs):
+            self.captured.clear()
+            self.captured["to"] = kwargs["filters"]["to"]
+            return {}
+
+        async def capture_details(*args, **kwargs):
+            self.captured.clear()
+            self.captured["to"] = kwargs["to"]
+            return {}
+
+        self.mock_catalog.get_action_matches_by_id_and_time_window = capture_catalog
+        self.mock_history.list_action_instances = capture_list
+        self.mock_history.get_action_instance_details = capture_details
+
+    def _call(self, resource_type, operation, extra, to=None, include_to=True):
+        params = dict(extra)
+        if include_to:
+            params["to"] = to
+        return asyncio.run(self.router.manage_automation(
+            resource_type=resource_type, operation=operation, params=params))
+
+    def _each_path(self, **kw):
+        for resource_type, operation, extra in self.PATHS:
+            self.captured.clear()
+            with self.subTest(path=f"{resource_type}/{operation}"):
+                yield self._call(resource_type, operation, extra, **kw)
+
+    def test_omitted_to_is_forwarded_as_none(self):
+        for _ in self._each_path(include_to=False):
+            self.assertIsNone(self.captured["to"])
+
+    def test_to_none_is_forwarded_as_none(self):
+        for _ in self._each_path(to=None):
+            self.assertIsNone(self.captured["to"])
+
+    def test_to_zero_is_rejected_not_sent_as_1970(self):
+        for result in self._each_path(to=0):
+            self.assertTrue(result["elicitation_needed"])
+            self.assertEqual(result["reason"], "invalid_time_params")
+            self.assertEqual(self.captured, {})
+
+    def test_now_and_relative_resolve(self):
+        for value, offset in (("now", 0), ("2 hours ago", 7_200_000), ("yesterday", 86_400_000)):
+            for _ in self._each_path(to=value):
+                self.assertLess(abs(self.captured["to"] - (utc_now_ms() - offset)), 10_000)
+
+    def test_zone_and_iso_forms_resolve_to_the_same_instant(self):
+        values = ("10 March 2026, 2:00 PM IST", "2026-03-10 14:00:00|IST", "2026-03-10T08:30:00Z",
+                  "2026-03-10T08:30:00.000Z", "2026-03-10T14:00:00+05:30")
+        for value in values:
+            for _ in self._each_path(to=value):
+                self.assertEqual(self.captured["to"], 1773131400000)
+
+    def test_millisecond_epoch_passes_through(self):
+        for _ in self._each_path(to=1773131400000):
+            self.assertEqual(self.captured["to"], 1773131400000)
+
+    def test_seconds_negative_and_garbage_are_rejected(self):
+        for bad in (1773131400, -5, "not a date", "99999999999 days ago"):
+            for result in self._each_path(to=bad):
+                self.assertEqual(result["reason"], "invalid_time_params")
+                self.assertEqual(self.captured, {})
+
+    def test_seconds_epoch_error_names_the_unit(self):
+        result = self._call("history", "list", {}, to=1773131400)
+        self.assertIn("seconds", result["message"])
 
 
 if __name__ == '__main__':

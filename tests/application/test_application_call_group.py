@@ -423,6 +423,20 @@ class TestApplicationCallGroupMCPTools(unittest.TestCase):
         self.assertTrue(result["elicitation_needed"])
         self.assertIn("time_frame", result["missing_parameters"])
 
+    def test_check_elicitation_time_frame_example_is_a_concrete_epoch(self):
+        """The 'specific time' example must carry a real current epoch, not a placeholder string."""
+        from src.core.timestamp_utils import utc_now_ms
+        result = self.client._check_elicitation_for_call_group_metrics(
+            metrics=[{"metric": "calls", "aggregation": "SUM"}],
+            time_frame=None,
+            group={"groupbyTag": "service.name"}
+        )
+        dumped = str(result)
+        self.assertNotIn("unix_timestamp_milliseconds", dumped)
+        specific = next(e for e in result["parameter_details"][0]["examples"] if "to" in e)
+        self.assertIsInstance(specific["to"], int)
+        self.assertLess(abs(specific["to"] - utc_now_ms()), 10_000)
+
     def test_check_elicitation_missing_group(self):
         """Test _check_elicitation_for_call_group_metrics with missing group"""
         result = self.client._check_elicitation_for_call_group_metrics(

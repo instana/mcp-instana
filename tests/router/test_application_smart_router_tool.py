@@ -11,6 +11,8 @@ from functools import wraps
 from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from src.core.timestamp_utils import utc_now_ms
+
 
 # Create a null handler that will discard all log messages
 class NullHandler(logging.Handler):
@@ -351,6 +353,38 @@ class TestApplicationSmartRouterMCPTool(unittest.TestCase):
         self.assertEqual(result["application_id"], "resolved-app")
         self.assertEqual(result["resource_type"], "alert_config")
         self.assertIn("results", result)
+
+    def test_alert_config_valid_on_date_string_converted(self):
+        """valid_on date strings are converted to ms epoch for both alert_config and global_alert_config"""
+        for resource_type, client in (("alert_config", self.mock_alert), ("global_alert_config", self.mock_global_alert)):
+            captured = {}
+
+            async def mock_execute(captured=captured, **kwargs):
+                captured.update(kwargs)
+                return {"id": "x"}
+
+            client.execute_alert_config_operation = mock_execute
+
+            asyncio.run(self.router.manage_applications(
+                resource_type=resource_type,
+                operation="find",
+                params={"application_id": "app-1", "id": "x", "valid_on": "1 Dec 2025, 3:00 PM|IST"}
+            ))
+
+            self.assertEqual(captured["valid_on"], 1764581400000, resource_type)
+
+    def test_alert_config_valid_on_invalid_returns_elicitation(self):
+        """An unparseable valid_on is rejected before reaching the client"""
+        for resource_type in ("alert_config", "global_alert_config"):
+            result = asyncio.run(self.router.manage_applications(
+                resource_type=resource_type,
+                operation="find",
+                params={"application_id": "app-1", "id": "x", "valid_on": "garbage"}
+            ))
+
+            self.assertTrue(result.get("elicitation_needed"), resource_type)
+            self.assertEqual(result["reason"], "invalid_time_params")
+            self.assertEqual(result["api_error"][0]["field"], "valid_on")
 
     def test_settings_resolve_application_name_not_found(self):
         """Test settings resolution failure when application name is missing"""
@@ -768,6 +802,155 @@ class TestApplicationSmartRouterMCPTool(unittest.TestCase):
         self.assertEqual(result["resource_type"], "analyze")
         self.assertIn("results", result)
         self.assertIsInstance(captured.get("ingestionTime"), int)
+        # ingestionTime is in seconds: 19 March 2026, 2:47 PM IST = 09:17 UTC
+        self.assertEqual(captured["ingestionTime"], 1773911820)
+
+    def _run_get_trace_details(self, ingestion_time):
+        captured = {}
+
+        async def mock_execute(*args, **kwargs):
+            captured.update(kwargs.get("params", {}))
+            return {"items": []}
+
+        self.mock_analyze.execute_analyze_operation = mock_execute
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="analyze",
+            operation="get_trace_details",
+            params={"id": "trace-1", "ingestionTime": ingestion_time}
+        ))
+        return result, captured
+
+    def test_analyze_ingestion_time_seconds_epoch_passes_through(self):
+        result, captured = self._run_get_trace_details(1773911820)
+        self.assertIn("results", result)
+        self.assertEqual(captured["ingestionTime"], 1773911820)
+
+    def test_analyze_ingestion_time_rejects_millisecond_epoch(self):
+        """A millisecond value would be a date in year 58000 when read as seconds."""
+        result, captured = self._run_get_trace_details(1773911820000)
+        self.assertTrue("error" in result or result.get("elicitation_needed"))
+        self.assertIn("milliseconds", result.get("error") or result.get("message", ""))
+        self.assertEqual(captured, {})
+
+    def test_analyze_ingestion_time_rejects_zero_and_implausible_values(self):
+        for value in (0, 5, -1):
+            with self.subTest(value=value):
+                result, captured = self._run_get_trace_details(value)
+                self.assertTrue("error" in result or result.get("elicitation_needed"))
+                self.assertEqual(captured, {})
+
+    def test_analyze_ingestion_time_relative_resolves_in_seconds(self):
+        result, captured = self._run_get_trace_details("2 hours ago")
+        self.assertIn("results", result)
+        self.assertLess(abs(captured["ingestionTime"] - (utc_now_ms() // 1000 - 7200)), 10)
+
+    def test_analyze_time_frame_to_zero_is_dropped_not_forwarded(self):
+        captured = {}
+
+        async def mock_execute(*args, **kwargs):
+            captured.update(kwargs.get("params", {}))
+            return {"items": []}
+
+        self.mock_analyze.execute_analyze_operation = mock_execute
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="analyze",
+            operation="get_all_traces",
+            params={"payload": {"timeFrame": {"to": 0, "windowSize": 3600000}}}
+        ))
+        self.assertIn("results", result)
+        self.assertNotIn("to", captured["payload"]["timeFrame"])
+
+    def test_analyze_time_frame_to_relative_and_inline_zone(self):
+        for value, check in (("2 days ago", lambda v: v < utc_now_ms()),
+                             ("now", lambda v: abs(v - utc_now_ms()) < 10_000),
+                             ("2026-03-10T14:00:00.000Z", lambda v: v == 1773151200000),
+                             ("10 March 2026, 2:00 PM IST", lambda v: v == 1773131400000)):
+            with self.subTest(value=value):
+                captured = {}
+
+                async def mock_execute(*args, _c=captured, **kwargs):
+                    _c.update(kwargs.get("params", {}))
+                    return {"items": []}
+
+                self.mock_analyze.execute_analyze_operation = mock_execute
+                asyncio.run(self.router.manage_applications(
+                    resource_type="analyze", operation="get_all_traces",
+                    params={"payload": {"timeFrame": {"to": value, "windowSize": 3600000}}}
+                ))
+                self.assertTrue(check(captured["payload"]["timeFrame"]["to"]))
+
+    def test_analyze_time_frame_to_seconds_epoch_is_rejected(self):
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="analyze", operation="get_all_traces",
+            params={"payload": {"timeFrame": {"to": 1773151200, "windowSize": 3600000}}}
+        ))
+        self.assertTrue("error" in result or result.get("elicitation_needed"))
+
+
+class TestApplicationCatalogRouterVarFrom(unittest.TestCase):
+    """Router-level var_from handling for catalog get_tag_catalog / get_metric_catalog."""
+
+    def setUp(self):
+        TestApplicationSmartRouterMCPTool.setUp(self)
+        self.captured = {}
+
+        async def capture(*args, **kwargs):
+            self.captured["var_from"] = kwargs["var_from"]
+            return {"tags": []}
+
+        self.mock_catalog.get_application_tag_catalog = capture
+
+    def _call(self, **extra):
+        params = {"use_case": "GROUPING", "data_source": "CALLS", **extra}
+        return asyncio.run(self.router.manage_applications(
+            resource_type="catalog", operation="get_tag_catalog", params=params))
+
+    def test_omitted_none_zero_and_empty_are_all_forwarded_as_none(self):
+        self._call()
+        self.assertIsNone(self.captured["var_from"])
+        for empty in (None, 0, ""):
+            with self.subTest(empty=empty):
+                self.captured.clear()
+                result = self._call(var_from=empty)
+                self.assertNotIn("elicitation_needed", result)
+                self.assertIsNone(self.captured["var_from"])
+
+    def test_now_and_relative_values_resolve(self):
+        for value, offset in (("now", 0), ("2 days ago", 172_800_000), ("yesterday", 86_400_000)):
+            with self.subTest(value=value):
+                self._call(var_from=value)
+                self.assertLess(abs(self.captured["var_from"] - (utc_now_ms() - offset)), 10_000)
+
+    def test_zone_and_iso_forms_resolve_to_the_same_instant(self):
+        for value in ("10 March 2026, 2:00 PM IST", "2026-03-10 14:00:00|IST", "2026-03-10T08:30:00Z",
+                      "2026-03-10T08:30:00.000Z", "2026-03-10T14:00:00+05:30"):
+            with self.subTest(value=value):
+                self._call(var_from=value)
+                self.assertEqual(self.captured["var_from"], 1773131400000)
+
+    def test_millisecond_epoch_passes_through(self):
+        self._call(var_from=1773131400000)
+        self.assertEqual(self.captured["var_from"], 1773131400000)
+
+    def test_seconds_negative_and_garbage_are_rejected(self):
+        for bad in (1773131400, -5, "not a date", "99999999999 days ago"):
+            with self.subTest(bad=bad):
+                self.captured.clear()
+                result = self._call(var_from=bad)
+                self.assertEqual(result["reason"], "invalid_time_params")
+                self.assertEqual(result["api_error"][0]["field"], "var_from")
+                self.assertNotIn("var_from", self.captured)
+
+    def test_metric_catalog_ignores_var_from_but_still_validates_it(self):
+        async def metrics(*args, **kwargs):
+            return {"metrics": []}
+        self.mock_catalog.get_application_metric_catalog = metrics
+        ok = asyncio.run(self.router.manage_applications(
+            resource_type="catalog", operation="get_metric_catalog", params={"var_from": "now"}))
+        self.assertIn("results", ok)
+        bad = asyncio.run(self.router.manage_applications(
+            resource_type="catalog", operation="get_metric_catalog", params={"var_from": 1773131400}))
+        self.assertEqual(bad["reason"], "invalid_time_params")
 
 
 if __name__ == '__main__':
