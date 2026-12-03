@@ -11,7 +11,11 @@ from typing import Any, Dict, List, Optional
 from fastmcp import Context
 from mcp.types import ToolAnnotations
 
-from src.core.timestamp_utils import convert_nested_datetime_param
+from src.core.timestamp_utils import (
+    DEFAULT_TIMEZONE,
+    convert_datetime_param,
+    convert_nested_datetime_param,
+)
 from src.core.utils import (
     MOBILE_BEACON_TYPE_MAP,
     BaseInstanaClient,
@@ -187,7 +191,7 @@ ANALYZE (resource_type="analyze"):
     Operators: EQUALS, NOT_EQUAL, CONTAINS, NOT_CONTAIN, STARTS_WITH, ENDS_WITH, NOT_STARTS_WITH, NOT_ENDS_WITH, GREATER_THAN, GREATER_OR_EQUAL_THAN, LESS_THAN, LESS_OR_EQUAL_THAN, NOT_EMPTY, IS_EMPTY, NOT_BLANK, IS_BLANK, REGEX_MATCH
 
     time_frame: {"to": <timestamp_or_datetime>, "windowSize": <milliseconds>}
-        - to: Unix timestamp in milliseconds OR datetime string (e.g., "19 March 2026, 2:47 PM|IST")
+        - to: Unix timestamp in milliseconds OR datetime string — see "Time parameters" section below for format rules.
         - If timezone not specified in datetime string, defaults to UTC
         - windowSize: Duration in milliseconds (default: 3600000 = 1 hour)
 
@@ -266,7 +270,7 @@ ALERT (resource_type="alert"):
 
     find_mobile_app_alert_config - Get a specific alert configuration by ID
         - id: Specific alert config ID to retrieve (required)
-        - valid_on: Unix timestamp to retrieve config valid at that time (optional, defaults to latest active version)
+        - valid_on: Unix timestamp (ms) OR datetime string (e.g., "YYYY-MM-DD HH:mm:ss|UTC") to retrieve config valid at that time (optional, defaults to latest active version)
 
     find_versions - List every version of an alert configuration (id required). Each version has `created` (ms), `enabled`, `deleted`, `changeSummary`.
     create - Create an alert configuration (payload required)
@@ -375,6 +379,13 @@ SESSION (resource_type="session"):
             Final response example:
                 {"beacons": [...], "nextCursor": null, "hasMore": false}
 
+Time parameters:
+    - Relative window (preferred): pass only time_frame {"windowSize": <milliseconds>} and omit "to"; the server uses the current time.
+    - Relative to now (for any absolute-time parameter): "now", "yesterday", "<N> seconds|minutes|hours|days|weeks ago" or "in <N> seconds|minutes|hours|days|weeks" (for example "2 days ago", "in 2 hours"). The server resolves these from its own UTC clock, so use them instead of computing a timestamp yourself.
+    - Absolute time (only when the user gave one): <unix_timestamp_milliseconds>, "YYYY-MM-DDTHH:mm:ssZ" or "YYYY-MM-DD HH:mm:ss|UTC". A datetime string without a zone is read as UTC. If the user named a timezone (e.g. IST), keep their local time and append that zone after "|" (e.g. "YYYY-MM-DD HH:mm:ss|IST") instead of converting to UTC yourself.
+    - Never guess or invent the current date or time.
+    - If the user provides a date without a year (e.g. "26 Oct 9 am IST"), pass it as-is without adding a year (e.g. "26 October, 9:00 AM|IST"). The server will automatically substitute the current year.
+
 Args:
     resource_type: "analyze", "catalog", "configuration", "advanced_config", "alert", or "session"
     operation: Specific operation for the resource type
@@ -385,8 +396,8 @@ Returns:
 
         Examples:
             resource_type="catalog", operation="get_mobile_app_tag_catalog", params={"beacon_type": "SESSION_START", "use_case": "GROUPING"}
-            resource_type="analyze", operation="get_mobile_app_beacon_groups", params={"metrics": [{"metric": "beaconCount", "aggregation": "SUM"}], "group": {"groupbyTag": "mobileBeacon.view.name", "groupbyTagEntity": "NOT_APPLICABLE"}, "time_frame": {"to": "19 March 2026, 2:47 PM|IST", "windowSize": 3600000}, "beacon_type": "SESSION_START"}
-            resource_type="analyze", operation="get_all_mobile_app_beacons", params={"time_frame": {"to": 1234567890000, "windowSize": 3600000}, "beacon_type": "SESSION_START", "pagination": {"retrievalSize": 50}, "filter_fields": True}
+            resource_type="analyze", operation="get_mobile_app_beacon_groups", params={"metrics": [{"metric": "beaconCount", "aggregation": "SUM"}], "group": {"groupbyTag": "mobileBeacon.view.name", "groupbyTagEntity": "NOT_APPLICABLE"}, "time_frame": {"to": "YYYY-MM-DD HH:mm:ss|UTC", "windowSize": 3600000}, "beacon_type": "SESSION_START"}
+            resource_type="analyze", operation="get_all_mobile_app_beacons", params={"time_frame": {"windowSize": 3600000}, "beacon_type": "SESSION_START", "pagination": {"retrievalSize": 50}, "filter_fields": True}
             resource_type="catalog", operation="get_mobile_app_metric_catalog"
             resource_type="configuration", operation="get_all"
             resource_type="configuration", operation="get", params={"mobile_app_name": "robot-shop"}
@@ -399,7 +410,7 @@ Returns:
             resource_type="alert", operation="find_versions", params={"id": "alert-123"}
             resource_type="alert", operation="restore", params={"id": "alert-123", "created": 1700000000000}
             resource_type="session", operation="get_session_replay_action_beacons", params={"mobile_app_id": "i1IsNS7FQAegEljBTkNBMQ", "session_id": "1d616527-2635-407f-89fc-de7136b66fb4", "cursor": 10, "page_size": 100}
-            resource_type="session", operation="get_session_beacons", params={"session_id": "1d616527-2635-407f-89fc-de7136b66fb4", "timestamp": 1785786779333}
+            resource_type="session", operation="get_session_beacons", params={"session_id": "1d616527-2635-407f-89fc-de7136b66fb4", "timestamp": <unix_timestamp_milliseconds>}
             """
     )
     async def manage_mobile_apps(
@@ -522,7 +533,7 @@ Returns:
             params,
             PARAM_TIME_FRAME,
             "to",
-            default_timezone="UTC"
+            default_timezone=DEFAULT_TIMEZONE
         )
 
         if "error" in conversion_result:
@@ -533,7 +544,7 @@ Returns:
                     {
                         "field": "time_frame.to",
                         "issue": conversion_result["error"],
-                        "expected": "Unix timestamp (ms) or datetime string with timezone (e.g., '10 March 2026, 2:00 PM|IST')"
+                        "expected": "Unix timestamp (ms) or datetime string (e.g., 'YYYY-MM-DD HH:mm:ss|UTC'; the zone defaults to UTC if omitted)"
                     }
                 ],
                 "message": conversion_result["error"]
@@ -992,16 +1003,19 @@ Returns:
                     "message": "Missing required parameter 'id'. Use alert/find_active_mobile_app_alert_configs to list available IDs."
                 }
 
-            if valid_on is not None:
-                try:
-                    valid_on = _coerce_int(valid_on, "valid_on")
-                except ValueError as e:
-                    return self._alert_missing_param("valid_on", str(e), "valid_on is a Unix timestamp in milliseconds")
+            valid_on_conversion = convert_datetime_param(valid_on, PARAM_VALID_ON)
+            if "error" in valid_on_conversion:
+                return {
+                    "elicitation_needed": True,
+                    "reason": "invalid_time_params",
+                    "api_error": [{"field": PARAM_VALID_ON, "issue": valid_on_conversion["error"]}],
+                    "message": valid_on_conversion["error"],
+                }
 
             logger.info(f"Routing to find_mobile_app_alert_config [resource_type=alert, tool={tool_name}]")
             result = await self.mobile_app_alert_client.find_mobile_app_alert_config(
                 id=alert_id,
-                valid_on=valid_on,
+                valid_on=valid_on_conversion["value"],
                 ctx=ctx,
                 resource_type="alert",
                 tool_name=tool_name,
@@ -1144,6 +1158,28 @@ Returns:
         if operation == "get_session_beacons":
             session_id = params.get(PARAM_SESSION_ID)
             timestamp = params.get(PARAM_TIMESTAMP)
+
+            # Run the session timestamp through the shared parser, like every other time input:
+            # accepts epoch ms, datetime strings with a zone, "now" and relative phrases, and
+            # rejects seconds-resolution, zero and otherwise implausible values.
+            if timestamp is not None:
+                conversion = convert_datetime_param(
+                    timestamp, PARAM_TIMESTAMP, default_timezone=DEFAULT_TIMEZONE
+                )
+                if "error" in conversion:
+                    return {
+                        "elicitation_needed": True,
+                        "reason": "invalid_time_params",
+                        "api_error": [
+                            {
+                                "field": PARAM_TIMESTAMP,
+                                "issue": conversion["error"],
+                                "expected": "Unix timestamp (ms) or datetime string (e.g., 'YYYY-MM-DD HH:mm:ss|UTC'; the zone defaults to UTC if omitted)"
+                            }
+                        ],
+                        "message": conversion["error"]
+                    }
+                timestamp = conversion["value"]
 
             logger.info(f"Routing to get_session_beacons [resource_type=session, tool={tool_name}]")
             result = await self.mobile_app_session_client.get_session_beacons(

@@ -12,7 +12,11 @@ from fastmcp import Context
 from mcp.types import ToolAnnotations
 
 from src.core.elicitation import missing_param
-from src.core.timestamp_utils import convert_nested_datetime_param
+from src.core.timestamp_utils import (
+    DEFAULT_TIMEZONE,
+    convert_datetime_param,
+    convert_nested_datetime_param,
+)
 from src.core.utils import (
     WEBSITE_BEACON_TYPE_MAP,
     BaseInstanaClient,
@@ -154,7 +158,7 @@ ANALYZE (resource_type="analyze"):
     group: `group` requires `groupbyTag` AND `groupbyTagEntity`; use lowercase `b`. Example: {"groupbyTag": "beacon.page.name", "groupbyTagEntity": "NOT_APPLICABLE"}
     tag_filter_expression: CRITICAL - Entity field REQUIRED for ALL tag filters. ALWAYS set "entity": "NOT_APPLICABLE" for website beacon tags.
     time_frame: {"to": <timestamp_or_datetime>, "windowSize": <milliseconds>} - Default: 3600000 (1 hour)
-        to: Unix timestamp (ms) OR datetime string (e.g., "19 March 2026, 2:47 PM|IST")
+        to: Unix timestamp (ms) OR datetime string — see "Time parameters" section below for format rules.
 
     Examples:
         metrics: [{"metric": "beaconCount", "aggregation": "SUM"}, {"metric": "onLoadTime", "aggregation": "P95"}]
@@ -206,7 +210,7 @@ ALERT (resource_type="alert"):
         - alert_ids: Optional list of specific alert IDs to filter (optional)
     find_website_alert_config - Get a specific alert configuration by ID
         - id: Specific alert configuration ID to retrieve (required)
-        - valid_on: Unix timestamp (ms) to retrieve the configuration active at that time (optional, default is latest active version)
+        - valid_on: Unix timestamp (ms) OR datetime string (e.g., "YYYY-MM-DD HH:mm:ss|UTC") to retrieve the configuration active at that time (optional, default is latest active version)
 
     find_versions - List every version of an alert configuration (id required). Each version has `created` (ms), `enabled`, `deleted`, `changeSummary`.
     create - Create an alert configuration (payload required)
@@ -267,6 +271,13 @@ ALERT (resource_type="alert"):
         can be edited and sent back.
 
 
+Time parameters:
+    - Relative window (preferred): pass only time_frame {"windowSize": <milliseconds>} and omit "to"; the server uses the current time.
+    - Relative to now (for any absolute-time parameter): "now", "yesterday", "<N> seconds|minutes|hours|days|weeks ago" or "in <N> seconds|minutes|hours|days|weeks" (for example "2 days ago", "in 2 hours"). The server resolves these from its own UTC clock, so use them instead of computing a timestamp yourself.
+    - Absolute time (only when the user gave one): <unix_timestamp_milliseconds>, "YYYY-MM-DDTHH:mm:ssZ" or "YYYY-MM-DD HH:mm:ss|UTC". A datetime string without a zone is read as UTC. If the user named a timezone (e.g. IST), keep their local time and append that zone after "|" (e.g. "YYYY-MM-DD HH:mm:ss|IST") instead of converting to UTC yourself.
+    - Never guess or invent the current date or time.
+    - If the user provides a date without a year (e.g. "26 Oct 9 am IST"), pass it as-is without adding a year (e.g. "26 October, 9:00 AM|IST"). The server will automatically substitute the current year.
+
 Args:
     resource_type: "analyze", "catalog", "configuration", "advanced_config", or "alert"
     operation: Specific operation for the resource type
@@ -277,19 +288,19 @@ Returns:
 
 Examples:
     resource_type="catalog", operation="get_tag_catalog", params={"beacon_type": "PAGELOAD", "use_case": "GROUPING"}
-    resource_type="analyze", operation="get_beacon_groups", params={"metrics": [{"metric": "beaconCount", "aggregation": "SUM"}], "group": {"groupbyTag": "beacon.page.name", "groupbyTagEntity": "NOT_APPLICABLE"}, "time_frame": {"to": "19 March 2026, 2:47 PM|IST", "windowSize": 3600000}, "beacon_type": "PAGELOAD"}
-    resource_type="analyze", operation="get_beacons", params={"time_frame": {"to": 1234567890000, "windowSize": 3600000}, "beacon_type": "PAGELOAD", "pagination": {"retrievalSize": 50}}
+    resource_type="analyze", operation="get_beacon_groups", params={"metrics": [{"metric": "beaconCount", "aggregation": "SUM"}], "group": {"groupbyTag": "beacon.page.name", "groupbyTagEntity": "NOT_APPLICABLE"}, "time_frame": {"to": "YYYY-MM-DD HH:mm:ss|UTC", "windowSize": 3600000}, "beacon_type": "PAGELOAD"}
+    resource_type="analyze", operation="get_beacons", params={"time_frame": {"windowSize": 3600000}, "beacon_type": "PAGELOAD", "pagination": {"retrievalSize": 50}}
     resource_type="catalog", operation="get_metrics"
     resource_type="configuration", operation="get_all"
     resource_type="configuration", operation="get", params={"website_name": "robot-shop"}
     resource_type="advanced_config", operation="get_geo_config", params={"website_name": "robot-shop"}
     resource_type="alert", operation="find_active_website_alert_configs", params={"website_id": "website-abc123"}
-    resource_type="alert", operation="find_website_alert_config", params={"id": "alert-123", "valid_on": 1234567890000}
+    resource_type="alert", operation="find_website_alert_config", params={"id": "alert-123", "valid_on": "YYYY-MM-DD HH:mm:ss|UTC"}
     resource_type="alert", operation="create", params={"payload": {"name": "Slow page loads", "description": "P90 load time high", "websiteId": "website-abc123", "rules": [{"rule": {"alertType": "slowness", "metricName": "onLoadTime", "aggregation": "P90"}, "thresholdOperator": ">", "thresholds": {"WARNING": {"type": "staticThreshold", "value": 3000}, "CRITICAL": {"type": "staticThreshold", "value": 5000}}}], "alertChannelIds": ["channel-1"]}}
     resource_type="alert", operation="update", params={"id": "alert-123", "payload": {"name": "Renamed alert", "description": "P90 load time high", "websiteId": "website-abc123", "rules": [{"rule": {"alertType": "slowness", "metricName": "onLoadTime", "aggregation": "P90"}, "thresholdOperator": ">", "thresholds": {"CRITICAL": {"type": "staticThreshold", "value": 5000}}}], "granularity": 300000}}
     resource_type="alert", operation="disable", params={"id": "alert-123"}
     resource_type="alert", operation="find_versions", params={"id": "alert-123"}
-    resource_type="alert", operation="restore", params={"id": "alert-123", "created": 1700000000000}"""
+    resource_type="alert", operation="restore", params={"id": "alert-123", "created": <unix_timestamp_milliseconds>}"""
     )
     async def manage_websites(
         self,
@@ -404,7 +415,7 @@ Examples:
             params,
             PARAM_TIME_FRAME,
             "to",
-            default_timezone="UTC"
+            default_timezone=DEFAULT_TIMEZONE
         )
 
         if "error" in conversion_result:
@@ -415,7 +426,7 @@ Examples:
                     {
                         "field": "time_frame.to",
                         "issue": conversion_result["error"],
-                        "expected": "Unix timestamp (ms) or datetime string with timezone (e.g., '10 March 2026, 2:00 PM|IST')"
+                        "expected": "Unix timestamp (ms) or datetime string (e.g., 'YYYY-MM-DD HH:mm:ss|UTC'; the zone defaults to UTC if omitted)"
                     }
                 ],
                 "message": conversion_result["error"]
@@ -800,11 +811,15 @@ Examples:
         if not alert_id:
             return missing_param("id", "id is required for find_website_alert_config", ALERT_ID_HINT)
         if valid_on is not None:
-            try:
-                valid_on = _coerce_int(valid_on, "valid_on")
-            except ValueError as e:
-                return missing_param("valid_on", str(e), "valid_on is a Unix timestamp in milliseconds",
-                                     reason="invalid_param")
+            valid_on_conversion = convert_datetime_param(valid_on, PARAM_VALID_ON)
+            if "error" in valid_on_conversion:
+                return missing_param(
+                    PARAM_VALID_ON,
+                    valid_on_conversion["error"],
+                    "valid_on is a Unix timestamp in milliseconds or a datetime string with timezone",
+                    reason="invalid_time_params",
+                )
+            valid_on = valid_on_conversion["value"]
         logger.debug(f"Routing to find_website_alert_config with id={alert_id}")
         return await self.website_alert_client.find_website_alert_config(
             id=alert_id,

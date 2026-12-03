@@ -20,6 +20,11 @@ from typing import Any, Dict, List, Optional
 from fastmcp import Context
 from mcp.types import ToolAnnotations
 
+from src.core.timestamp_utils import (
+    check_time_order,
+    convert_datetime_param,
+    convert_nested_datetime_param,
+)
 from src.core.utils import BaseInstanaClient, register_as_tool
 
 logger = logging.getLogger(__name__)
@@ -137,7 +142,7 @@ ANALYZE (resource_type="analyze"):
             - aggregation (required): Aggregation type (MAX, MEAN, MIN, SUM)
         - timeFrame (required): Time range for query
             - windowSize (required): Duration in milliseconds (e.g., 3600000 for 1 hour)
-            - to (optional): End timestamp in milliseconds (default: now)
+            - to (optional): End timestamp — milliseconds OR datetime string — see "Time parameters" section below for format rules. (default: now)
         - tagFilterExpression (REQUIRED): Filter expression for entities — API returns HTTP 422 if omitted. Use {"type": "EXPRESSION", "logicalOperator": "AND", "elements": []} to match all entities
             - type: "TAG_FILTER" for single filter, "EXPRESSION" for multiple
             - entity: "NOT_APPLICABLE" (required for TAG_FILTER)
@@ -195,15 +200,15 @@ RESOURCES (resource_type="resources"):
 
     get_snapshot - Get detailed information for a specific snapshot ID
         - snapshot_id (required): The snapshot ID to retrieve details for
-        - to_time (optional): End timestamp in milliseconds
+        - to_time (optional): End timestamp — milliseconds OR datetime string — see "Time parameters" section below for format rules.
         - window_size (optional): Window size in milliseconds
         Returns: Complete snapshot details including configuration, metrics, and state
         Use this when you have a specific snapshot ID and need its full details
 
     get_snapshots - Search and discover multiple snapshots matching criteria
         - query (optional): Search query string to filter snapshots
-        - from_time (optional): Start timestamp in milliseconds (default: 1 hour ago)
-        - to_time (optional): End timestamp in milliseconds (default: now)
+        - from_time (optional): Start timestamp — milliseconds OR datetime string — see "Time parameters" section below for format rules. (default: 1 hour ago)
+        - to_time (optional): End timestamp — milliseconds OR datetime string — see "Time parameters" section below for format rules. (default: now)
         - size (optional): Maximum number of results to return (default: 100)
         - plugin (optional): Entity type to filter by (e.g., "host", "jvmRuntimePlatform", "oTelLLM")
         - offline (optional): Include offline snapshots (default: false)
@@ -232,7 +237,7 @@ ALERT_CONFIG (resource_type="alert_config"):
 
     find - Get a specific configuration by ID
         - id (required): The configuration ID
-        - valid_on (optional): Unix timestamp (ms) to retrieve the version active at that time
+        - valid_on (optional): Unix timestamp (ms) OR datetime string (e.g., "YYYY-MM-DD HH:mm:ss|UTC") to retrieve the version active at that time
         Returns: Full configuration object
 
     find_versions - Get all historical versions of a configuration
@@ -290,6 +295,13 @@ ALERT_CONFIG (resource_type="alert_config"):
         - id (required): The configuration ID
         - created (required): Unix timestamp (ms) of the version to restore (from find_versions)
 
+Time parameters:
+    - Relative window (preferred): pass only timeFrame {"windowSize": <milliseconds>} and omit "to"; the server uses the current time.
+    - Relative to now (for any absolute-time parameter): "now", "yesterday", "<N> seconds|minutes|hours|days|weeks ago" or "in <N> seconds|minutes|hours|days|weeks" (for example "2 days ago", "in 2 hours"). The server resolves these from its own UTC clock, so use them instead of computing a timestamp yourself.
+    - Absolute time (only when the user gave one): <unix_timestamp_milliseconds>, "YYYY-MM-DDTHH:mm:ssZ" or "YYYY-MM-DD HH:mm:ss|UTC". A datetime string without a zone is read as UTC. If the user named a timezone (e.g. IST), keep their local time and append that zone after "|" (e.g. "YYYY-MM-DD HH:mm:ss|IST") instead of converting to UTC yourself.
+    - Never guess or invent the current date or time.
+    - If the user provides a date without a year (e.g. "26 Oct 9 am IST"), pass it as-is without adding a year (e.g. "26 October, 9:00 AM|IST"). The server will automatically substitute the current year.
+
 Args:
     resource_type: "analyze", "catalog", "resources", or "alert_config"
     operation: Specific operation for the resource type
@@ -305,11 +317,11 @@ Examples:
     resource_type="catalog", operation="get_metrics", params={"plugin": "jvmRuntimePlatform", "filter": "builtin"}
     resource_type="catalog", operation="get_tag_catalog", params={"plugin": "host"}
     resource_type="analyze", operation="get_entities", params={"payload": {"type": "host", "metrics": [{"metric": "cpu.used", "granularity": 3600000, "aggregation": "MEAN"}], "timeFrame": {"windowSize": 3600000}}}
-    resource_type="analyze", operation="get_entities", params={"payload": {"type": "jvmRuntimePlatform", "metrics": [{"metric": "memory.used", "granularity": 3600000, "aggregation": "MAX"}, {"metric": "threads.blocked", "granularity": 3600000, "aggregation": "MEAN"}], "timeFrame": {"to": 1743923995000, "windowSize": 3600000}, "tagFilterExpression": {"type": "TAG_FILTER", "entity": "NOT_APPLICABLE", "name": "host.name", "operator": "EQUALS", "value": "server1"}, "pagination": {"retrievalSize": 200}}}
+    resource_type="analyze", operation="get_entities", params={"payload": {"type": "jvmRuntimePlatform", "metrics": [{"metric": "memory.used", "granularity": 3600000, "aggregation": "MAX"}, {"metric": "threads.blocked", "granularity": 3600000, "aggregation": "MEAN"}], "timeFrame": {"windowSize": 3600000}, "tagFilterExpression": {"type": "TAG_FILTER", "entity": "NOT_APPLICABLE", "name": "host.name", "operator": "EQUALS", "value": "server1"}, "pagination": {"retrievalSize": 200}}}
     resource_type="analyze", operation="get_entity_groups", params={"payload": {"type": "host", "groupBy": ["host.name"], "metrics": [{"metric": "cpu.used", "granularity": 3600000, "aggregation": "MEAN"}], "timeFrame": {"windowSize": 3600000}, "tagFilterExpression": {"type": "TAG_FILTER", "entity": "NOT_APPLICABLE", "name": "host.name", "operator": "CONTAINS", "value": "prod"}, "pagination": {"retrievalSize": 20}}}
     resource_type="resources", operation="get_snapshot", params={"snapshot_id": "abc123xyz"}
     resource_type="resources", operation="get_snapshots", params={"plugin": "host", "size": 50}
-    resource_type="resources", operation="get_snapshots", params={"query": "high cpu", "from_time": 1617994800000, "to_time": 1618081200000, "detailed": true}
+    resource_type="resources", operation="get_snapshots", params={"query": "high cpu", "from_time": <unix_timestamp_milliseconds>, "to_time": <unix_timestamp_milliseconds>, "detailed": true}
     resource_type="alert_config", operation="find_active"
     resource_type="alert_config", operation="find_active", params={"alert_ids": ["H5PW_lINTV6yGN8ad5jG49", "pkPW_lINTV6yGN8ad8jG49"]}
     resource_type="alert_config", operation="find_active", params={"page": 2, "page_size": 25}
@@ -320,7 +332,7 @@ Examples:
     resource_type="alert_config", operation="delete", params={"id": "H5PW_lINTV6yGN8ad5jG49"}
     resource_type="alert_config", operation="enable", params={"id": "H5PW_lINTV6yGN8ad5jG49"}
     resource_type="alert_config", operation="disable", params={"id": "H5PW_lINTV6yGN8ad5jG49"}
-    resource_type="alert_config", operation="restore", params={"id": "H5PW_lINTV6yGN8ad5jG49", "created": 1710658800000}
+    resource_type="alert_config", operation="restore", params={"id": "H5PW_lINTV6yGN8ad5jG49", "created": <unix_timestamp_milliseconds>}
 
     # GENAI / LLM examples —
     # "For recommendation-agent, shipping-agent, and payment-agent — total tokens and max response duration in last 24h"
@@ -437,6 +449,18 @@ Examples:
                 ],
                 "message": "Missing required parameter 'payload'. Call get_plugins first to discover entity types."
             }
+
+        # Convert datetime string in payload.timeFrame.to to a Unix ms timestamp if needed
+        if isinstance(payload, dict):
+            conversion_result = convert_nested_datetime_param(payload, "timeFrame", "to")
+            if "error" in conversion_result:
+                return {
+                    "elicitation_needed": True,
+                    "reason": "invalid_time_params",
+                    "api_error": [{"field": "payload.timeFrame.to", "issue": conversion_result["error"]}],
+                    "message": conversion_result["error"],
+                }
+            payload = conversion_result["params"]
 
         # Auto-detect the correct operation based on payload content
         # If groupBy is present, use get_entity_groups, otherwise use get_entities
@@ -695,6 +719,14 @@ Examples:
                     "message": "Missing required parameter 'snapshot_id' for get_snapshot. Use get_snapshots to discover available IDs."
                 }
 
+            # Convert datetime string to timestamp if needed
+            to_time_result = convert_datetime_param(to_time, "to_time")
+            if "error" in to_time_result:
+                return {"elicitation_needed": True, "reason": "invalid_time_params",
+                        "api_error": [{"field": "to_time", "issue": to_time_result["error"]}],
+                        "message": to_time_result["error"]}
+            to_time = to_time_result["value"]
+
             logger.debug(f"Routing to Infrastructure Get Snapshot | snapshot_id={snapshot_id}")
             result = await self.infrastructure_resources_client.get_snapshot(
                 snapshot_id=snapshot_id,
@@ -711,6 +743,27 @@ Examples:
             plugin = params.get(PARAM_PLUGIN)
             offline = params.get(PARAM_OFFLINE, False)
             detailed = params.get(PARAM_DETAILED, False)
+
+            # Convert datetime strings to timestamps if needed
+            from_time_result = convert_datetime_param(from_time, "from_time")
+            if "error" in from_time_result:
+                return {"elicitation_needed": True, "reason": "invalid_time_params",
+                        "api_error": [{"field": "from_time", "issue": from_time_result["error"]}],
+                        "message": from_time_result["error"]}
+            from_time = from_time_result["value"]
+
+            to_time_result = convert_datetime_param(to_time, "to_time")
+            if "error" in to_time_result:
+                return {"elicitation_needed": True, "reason": "invalid_time_params",
+                        "api_error": [{"field": "to_time", "issue": to_time_result["error"]}],
+                        "message": to_time_result["error"]}
+            to_time = to_time_result["value"]
+
+            order_error = check_time_order(from_time, to_time, "from_time", "to_time")
+            if order_error:
+                return {"elicitation_needed": True, "reason": "invalid_time_params",
+                        "api_error": [{"field": "from_time", "issue": order_error}],
+                        "message": order_error}
 
             logger.debug(f"Routing to Infrastructure Get Snapshots | query={query}, plugin={plugin}, size={size}")
             result = await self.infrastructure_resources_client.get_snapshots(
@@ -753,11 +806,23 @@ Examples:
                 "message": f"Invalid operation '{operation}' for resource_type 'alert_config'. Valid operations: {ALERT_CONFIG_VALID_OPERATIONS}"
             }
 
+        valid_on = params.get("valid_on")
+        if operation == "find":
+            valid_on_conversion = convert_datetime_param(valid_on, "valid_on")
+            if "error" in valid_on_conversion:
+                return {
+                    "elicitation_needed": True,
+                    "reason": "invalid_time_params",
+                    "api_error": [{"field": "valid_on", "issue": valid_on_conversion["error"]}],
+                    "message": valid_on_conversion["error"],
+                }
+            valid_on = valid_on_conversion["value"]
+
         result = await self.infrastructure_alert_config_client.execute_alert_config_operation(
             operation=operation,
             id=params.get("id"),
             alert_ids=params.get("alert_ids"),
-            valid_on=params.get("valid_on"),
+            valid_on=valid_on,
             created=params.get("created"),
             payload=params.get("payload"),
             page=params.get("page"),
