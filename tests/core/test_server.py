@@ -42,7 +42,10 @@ mock_fastmcp_server_middleware = MagicMock()
 sys.modules['fastmcp.server'] = mock_fastmcp_server
 sys.modules['fastmcp.server.middleware'] = mock_fastmcp_server_middleware
 sys.modules['fastmcp.server.middleware.middleware'] = _real_fastmcp_server_mw_mod
-sys.modules['fastmcp.server.dependencies'] = MagicMock()
+_mock_fastmcp_deps = MagicMock()
+_mock_fastmcp_deps.get_http_request.side_effect = RuntimeError("No active HTTP request found.")
+_mock_fastmcp_deps.get_http_headers.return_value = {}
+sys.modules['fastmcp.server.dependencies'] = _mock_fastmcp_deps
 
 mock_src_core = MagicMock()
 mock_src_core_utils = MagicMock()
