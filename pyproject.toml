@@ -37,6 +37,9 @@ dependencies = [
     # avoiding source compilation failures on Python 3.14 (jiter PyUnicode_* API removal).
     "pydantic==2.13.4",
     "traceloop-sdk>=0.47.5",
+    # IANA timezone database for zoneinfo - used in src/core/timestamp_utils.py.
+    # Windows and minimal containers have no system tz database, so ZoneInfo() fails without this.
+    "tzdata>=2024.1",
 ]
 
 # Development dependencies for testing, linting, and development
@@ -106,7 +109,7 @@ exclude = [
 
 [tool.ruff.lint]
 # Enable pycodestyle (E), Pyflakes (F), isort (I), and more
-select = ["E", "F", "I", "W", "N", "B", "C4", "ARG", "SIM", "ERA", "PL", "RUF"]
+select = ["E", "F", "I", "W", "N", "B", "C4", "ARG", "SIM", "ERA", "PL", "RUF", "DTZ005"]
 ignore = [
     "E501",   # Line too long
     "SIM117", # Use a single with statement with multiple contexts
