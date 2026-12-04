@@ -65,6 +65,7 @@
 - **[Tools & Examples](docs/TOOLS_AND_EXAMPLES.md)** - Comprehensive tool documentation with real-world examples
 - **[Privacy Policy](docs/PRIVACY.md)** - Data handling and privacy information
 - **[Docker Deployment Guide](DOCKER.md)** - Comprehensive Docker deployment, multi-architecture builds, and production setup
+- **[AWS Marketplace](docs/aws-marketplace.md)** - Get the published container image and run it on AWS or locally
 
 ---
 
