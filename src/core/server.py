@@ -339,10 +339,7 @@ def create_app(token: str, base_url: str, port: int = int(os.getenv("PORT", "808
         server.add_middleware(InstanaToolsFilterMiddleware())
 
         # Only create and register enabled clients/tools
-        if is_http_mode:
-            clients_state = create_clients(token, base_url, enabled_categories, is_http_mode=True)
-        else:
-            clients_state = create_clients(token, base_url, enabled_categories)
+        clients_state = create_clients(token, base_url, enabled_categories, is_http_mode)
 
         tools_registered = 0
         for tool_name, _tool_func in MCP_TOOLS.items():

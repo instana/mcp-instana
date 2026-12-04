@@ -534,6 +534,13 @@ async def _auth_wrapper_logic(func, self, args, kwargs, api_class, allow_mock):
 
     in_http_context = _is_http_request_context()
     server_in_http_mode = getattr(self, "is_http_mode", False)
+    logger.debug(
+        "Auth context | method=%s in_http_context=%s server_in_http_mode=%s client=%s",
+        func.__name__,
+        in_http_context,
+        server_in_http_mode,
+        type(self).__name__,
+    )
 
     # HTTP mode — also stamps X-MCP-Environment-Type when a JWT token is present
     api_instance, error = _auth_try_http(api_class, tracking)

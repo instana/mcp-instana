@@ -199,7 +199,7 @@ class TestMCPServer(unittest.TestCase):
         result, tools_registered, port = create_app(token, base_url)
         mock_fast_mcp.assert_called_once()
         self.assertEqual(result, mock_server)
-        mock_create_clients.assert_called_with(token, base_url, "all")
+        mock_create_clients.assert_called_with(token, base_url, "all", False)
 
     @patch('src.core.server.FastMCP')
     @patch('src.core.server.create_clients')

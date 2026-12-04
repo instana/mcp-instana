@@ -569,10 +569,10 @@ def with_header_auth(api_class, allow_mock=True):
 class BaseInstanaClient:
     """Base client for Instana API with common functionality."""
 
-    def __init__(self, read_token: str, base_url: str, is_http_mode: bool = False):
+    def __init__(self, read_token: str, base_url: str):
         self.read_token = read_token
         self.base_url = base_url
-        self.is_http_mode = is_http_mode
+        self.is_http_mode = False  # overridden to True by create_clients() in HTTP mode
         self.ssl_verify = _ssl_verify_from_env()
 
     def get_headers(self):
