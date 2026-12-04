@@ -94,8 +94,10 @@ class InfrastructureSmartRouterMCPTool(BaseInstanaClient):
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False),
         description="""Unified Instana infrastructure resource manager for comprehensive infrastructure monitoring.
 
-Also the home for aggregated LLM/GenAI entity metrics (token usage, cost, throughput,
-GenAI app listings). Percentile latency (P95/P99) and trace/span data → manage_applications.
+Also the home for gen AI service(s) and aggregated LLM/GenAI entity metrics: LLM call count,
+input/output token usage, cost by model, throughput, and GenAI app/service listings. LLM calls
+are oTelLLM entity metrics, not application `calls`. Percentile latency (P95/P99) and
+trace/span data → manage_applications.
 Use plugin="oTelLLM" for catalog/resources and type="oTelLLM" in analyze payloads.
 Agent names vary. A filter on the `label` tag can match the entity but return NO metric
 values (empty `metrics`); that is not zero usage. Match by `label` in the results of an
