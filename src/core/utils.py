@@ -572,6 +572,7 @@ class BaseInstanaClient:
     def __init__(self, read_token: str, base_url: str):
         self.read_token = read_token
         self.base_url = base_url
+        self.is_http_mode = False  # overridden to True by create_clients() in HTTP mode
         self.ssl_verify = _ssl_verify_from_env()
 
     def get_headers(self):

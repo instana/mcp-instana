@@ -57,6 +57,7 @@ mock_pydantic = MagicMock()
 # Mock the get_http_headers function
 mock_get_http_headers = MagicMock(return_value={})
 mock_fastmcp_deps.get_http_headers = mock_get_http_headers
+mock_fastmcp_deps.get_http_request = MagicMock(side_effect=RuntimeError("No active HTTP request found."))
 
 # Set up mock classes
 mock_configuration = MagicMock()

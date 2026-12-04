@@ -295,7 +295,7 @@ def validate_credentials(token: str, base_url: str) -> bool:
     # For stdio mode, validate INSTANA_API_TOKEN and INSTANA_BASE_URL
     return not (not token or not base_url)
 
-def create_clients(token: str, base_url: str, enabled_categories: str = "all") -> MCPState:
+def create_clients(token: str, base_url: str, enabled_categories: str = "all", is_http_mode: bool = False) -> MCPState:
     """Create only the enabled Instana clients"""
     state = MCPState()
 
@@ -305,6 +305,8 @@ def create_clients(token: str, base_url: str, enabled_categories: str = "all") -
     for attr_name, client_class in enabled_client_configs:
         try:
             client = client_class(read_token=token, base_url=base_url)
+            if is_http_mode:
+                client.is_http_mode = True
             setattr(state, attr_name, client)
         except Exception as e:
             logger.error(f"Failed to create {attr_name}: {e}", exc_info=True)
@@ -330,7 +332,7 @@ async def lifespan(server: FastMCP) -> AsyncIterator[MCPState]:
         # Yield empty state if client creation failed
         yield MCPState()
 
-def create_app(token: str, base_url: str, port: int = int(os.getenv("PORT", "8080")), enabled_categories: str = "all") -> tuple[FastMCP, int, int]:
+def create_app(token: str, base_url: str, port: int = int(os.getenv("PORT", "8080")), enabled_categories: str = "all", is_http_mode: bool = False) -> tuple[FastMCP, int, int]:
     """Create and configure the MCP server with the given credentials."""
     try:
         server = FastMCP(name="Instana MCP Server")
@@ -341,7 +343,7 @@ def create_app(token: str, base_url: str, port: int = int(os.getenv("PORT", "808
         server.add_middleware(InstanaToolsFilterMiddleware())
 
         # Only create and register enabled clients/tools
-        clients_state = create_clients(token, base_url, enabled_categories)
+        clients_state = create_clients(token, base_url, enabled_categories, is_http_mode)
 
         tools_registered = 0
         for tool_name, _tool_func in MCP_TOOLS.items():
@@ -908,9 +910,14 @@ def main():
         # Create and configure the MCP server
         try:
             enabled_categories = ",".join(enabled)
+            is_http = args.transport == "streamable-http"
+            client_token = "" if is_http else INSTANA_API_TOKEN
+            client_base_url = "" if is_http else INSTANA_BASE_URL
             # Ensure create_app is always called, even if credentials are missing
             # This is needed for test_main_function_missing_token
-            app, registered_tool_count, port = create_app(INSTANA_API_TOKEN, INSTANA_BASE_URL, args.port, enabled_categories)
+            app, registered_tool_count, port = create_app(
+                client_token, client_base_url, args.port, enabled_categories, is_http_mode=is_http
+            )
         except Exception as e:
             print(f"Failed to create MCP server: {e}", file=sys.stderr)
             sys.exit(1)

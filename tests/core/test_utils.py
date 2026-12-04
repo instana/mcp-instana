@@ -298,9 +298,10 @@ class TestBaseInstanaClient(unittest.TestCase):
             self.assertIn("Instana base URL must start with http:// or https://", result["error"])
 
     def test_with_header_auth_missing_headers(self):
-        """Test with_header_auth with missing headers"""
-        # Mock the get_http_headers function
-        with patch('src.core.auth_helper.get_http_headers') as mock_get_headers:
+        """Test with_header_auth in STDIO mode when headers are empty (falls back to constructor)."""
+        # Mock the get_http_headers function to return empty and get_http_request to raise RuntimeError (STDIO)
+        with patch('src.core.auth_helper.get_http_headers') as mock_get_headers, \
+             patch('src.core.auth_helper._is_http_request_context', return_value=False):
             mock_get_headers.return_value = {}  # Empty headers
 
             # Create a test API class
@@ -313,11 +314,75 @@ class TestBaseInstanaClient(unittest.TestCase):
             async def test_method(self, ctx=None, api_client=None):
                 return {"success": True}
 
-            # Call the method - should fallback to constructor auth
+            # Call the method - should fallback to constructor auth in STDIO mode
             result = asyncio.run(test_method(self.client))
 
             # Should still work due to fallback
             self.assertIn("success", result)
+
+    def test_with_header_auth_http_request_context_missing_headers_fails_closed(self):
+        """In active HTTP request context, missing Instana headers must fail closed (no fallback)."""
+        with patch('src.core.auth_helper.get_http_headers') as mock_get_headers, \
+             patch('src.core.auth_helper._is_http_request_context', return_value=True):
+            # Client sent standard HTTP headers but no Instana credentials
+            mock_get_headers.return_value = {"host": "localhost:8080", "user-agent": "curl/8.0"}
+
+            class TestApiClass:
+                def __init__(self, api_client):
+                    self.api_client = api_client
+
+            @with_header_auth(TestApiClass)
+            async def test_method(self, ctx=None, api_client=None):
+                return {"success": True}
+
+            # Even though self.client has read_token and base_url, HTTP mode must NOT use them
+            result = asyncio.run(test_method(self.client))
+
+            self.assertIn("error", result)
+            self.assertIn("HTTP mode detected but missing required", result["error"])
+
+    def test_with_header_auth_server_http_mode_flag_missing_headers_fails_closed(self):
+        """When client has is_http_mode=True, missing Instana headers must fail closed (no fallback)."""
+        with patch('src.core.auth_helper.get_http_headers') as mock_get_headers, \
+             patch('src.core.auth_helper._is_http_request_context', return_value=False):
+            mock_get_headers.return_value = {}
+
+            class TestApiClass:
+                def __init__(self, api_client):
+                    self.api_client = api_client
+
+            @with_header_auth(TestApiClass)
+            async def test_method(self, ctx=None, api_client=None):
+                return {"success": True}
+
+            # Set is_http_mode on client
+            self.client.is_http_mode = True
+            try:
+                result = asyncio.run(test_method(self.client))
+                self.assertIn("error", result)
+                self.assertIn("HTTP mode detected but missing required", result["error"])
+            finally:
+                self.client.is_http_mode = False
+
+    def test_with_header_auth_stdio_missing_credentials_fails(self):
+        """In STDIO mode, missing constructor credentials must return an error."""
+        with patch('src.core.auth_helper.get_http_headers') as mock_get_headers, \
+             patch('src.core.auth_helper._is_http_request_context', return_value=False):
+            mock_get_headers.return_value = {}
+
+            class TestApiClass:
+                def __init__(self, api_client):
+                    self.api_client = api_client
+
+            @with_header_auth(TestApiClass)
+            async def test_method(self, ctx=None, api_client=None):
+                return {"success": True}
+
+            empty_client = BaseInstanaClient(read_token="", base_url="")
+            result = asyncio.run(test_method(empty_client))
+
+            self.assertIn("error", result)
+            self.assertIn("Missing credentials", result["error"])
 
     def test_with_header_auth_existing_api_client(self):
         """Test with_header_auth with existing API client"""

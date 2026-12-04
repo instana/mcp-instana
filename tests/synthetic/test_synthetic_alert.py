@@ -26,6 +26,7 @@ logging.basicConfig(level=logging.ERROR)
 _fastmcp_mock = MagicMock()
 _fastmcp_server_mock = MagicMock()
 _fastmcp_server_dep_mock = MagicMock()
+_fastmcp_server_dep_mock.get_http_request.side_effect = RuntimeError("No active HTTP request found.")
 _fastmcp_server_dep_mock.get_http_headers = MagicMock(return_value={})
 
 sys.modules.setdefault('mcp', MagicMock())

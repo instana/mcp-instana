@@ -346,15 +346,27 @@ def _create_api_client_from_config(base_url, api_token):
 # HTTP mode auth
 # ---------------------------------------------------------------------------
 
+def _is_http_request_context() -> bool:
+    """Return True if currently executing within an active FastMCP HTTP request."""
+    try:
+        from fastmcp.server.dependencies import get_http_request
+        get_http_request()
+        return True
+    except (ImportError, AttributeError, RuntimeError):
+        return False
+
+
 def _try_http_mode_auth(api_class, tracking: Optional[Dict[str, str]] = None):
     """Attempt HTTP-mode authentication and return an instantiated *api_class*.
 
     Returns:
       - An instance of *api_class* on success.
       - ``{"error": ...}`` dict on auth failure.
-      - ``None`` when no HTTP headers are detected (caller falls back to STDIO).
+      - ``None`` when not in an HTTP request context and no headers are detected
+        (caller falls back to STDIO).
     """
     try:
+        in_http_context = _is_http_request_context()
         headers = get_http_headers()
 
         instana_api_token = headers.get("instana-api-token")
@@ -364,9 +376,13 @@ def _try_http_mode_auth(api_class, tracking: Optional[Dict[str, str]] = None):
         instana_cookie_name = headers.get("instana-cookie-name")
         instana_jwt_token = headers.get("instana-jwt-token")
 
-        # Not in HTTP mode — signal caller to fall back to STDIO
-        if not (instana_api_token or instana_jwt_token or instana_auth_token
-                or instana_csrf_token or instana_base_url):
+        has_any_instana_header = bool(
+            instana_api_token or instana_jwt_token or instana_auth_token
+            or instana_csrf_token or instana_base_url or instana_cookie_name
+        )
+
+        # Not in HTTP request context and no Instana headers provided — signal caller to fall back to STDIO
+        if not in_http_context and not has_any_instana_header:
             return None
 
         validation_error = _validate_http_auth_headers(
@@ -411,7 +427,7 @@ def _try_http_mode_auth(api_class, tracking: Optional[Dict[str, str]] = None):
         return api_class(api_client=api_client_instance)
 
     except (ImportError, AttributeError) as e:
-        logger.error("Header detection failed, using STDIO mode: %s", e)
+        logger.error("Header detection failed: %s", e)
         return None
 
 
@@ -516,9 +532,46 @@ async def _auth_wrapper_logic(func, self, args, kwargs, api_class, allow_mock):
         ctx=ctx, tool_name=tool_name, resource_type=resource_type,
     )
 
+    in_http_context = _is_http_request_context()
+    server_in_http_mode = getattr(self, "is_http_mode", False)
+    logger.debug(
+        "Auth context | method=%s in_http_context=%s server_in_http_mode=%s client=%s",
+        func.__name__,
+        in_http_context,
+        server_in_http_mode,
+        type(self).__name__,
+    )
+
     # HTTP mode — also stamps X-MCP-Environment-Type when a JWT token is present
     api_instance, error = _auth_try_http(api_class, tracking)
 
+    if error:
+        return error
+
+    if api_instance:
+        logger.info(
+            "MCP tool call | tool=%s resource_type=%s method=%s "
+            "session_id=%s request_id=%s client=%s environment_type=%s",
+            tracking.get("X-MCP-Tool", "-"),
+            tracking.get("X-MCP-Resource-Type", "-"),
+            func.__name__,
+            tracking.get("X-MCP-Session-ID", "-"),
+            tracking.get("X-MCP-Request-ID", "-"),
+            tracking.get("X-MCP-Client", "-"),
+            tracking.get("X-MCP-Environment-Type", "-"),
+        )
+        kwargs["api_client"] = api_instance
+        return await func(self, *args, **kwargs)
+
+    # If executing in an HTTP request context or server is configured in HTTP mode,
+    # strictly fail closed — never fall back to STDIO credentials.
+    if in_http_context or server_in_http_mode:
+        error_msg = "HTTP mode detected but missing required Instana authentication headers"
+        logger.error(AUTH_FAILED_MSG, error_msg)
+        return {"error": error_msg}
+
+    # STDIO mode (local process / CLI)
+    api_instance, error = _auth_try_stdio(self, api_class)
     if error:
         return error
 
@@ -533,15 +586,6 @@ async def _auth_wrapper_logic(func, self, args, kwargs, api_class, allow_mock):
         tracking.get("X-MCP-Client", "-"),
         tracking.get("X-MCP-Environment-Type", "-"),
     )
-
-    if api_instance:
-        kwargs["api_client"] = api_instance
-        return await func(self, *args, **kwargs)
-
-    # STDIO fallback (tracking not stamped — POC scope)
-    api_instance, error = _auth_try_stdio(self, api_class)
-    if error:
-        return error
 
     kwargs["api_client"] = api_instance
     return await func(self, *args, **kwargs)
