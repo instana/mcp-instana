@@ -1,7 +1,6 @@
 
-> ⬆️ **FastMCP Upgraded to 4.1.0**: Starting with this release 1.0.4, the server is built on **FastMCP 4.1.0** (previously 3.4.7). If you install from source or manage your own environment, re-sync your dependencies (for example, `uv sync`) to pick up the new version.
-
-> 🔒 **SSL Enabled by Default**: Starting with this release 1.0.3, SSL certificate verification is **enabled by default** for all outgoing Instana API calls. You can customize this behaviour (disable, supply a custom CA bundle, etc.) via CLI flag, environment variable, or `config.yaml`. See [SSL Certificate Verification](#ssl-certificate-verification) for full details.
+> ⚠️ **Python 3.10 Support Removed**: Python 3.10 reached end of life on October 31, 2026, and is no longer supported by this project. Python **3.11 or newer** is required. 
+> ⚠️ **Change in default port for docker**: Default port for docker has been changed to 8000.
 
 <!-- START doctoc generated TOC please keep comment here to allow auto update -->
 <!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
@@ -9,7 +8,7 @@
 
 - [MCP Server for IBM Instana](#mcp-server-for-ibm-instana)
   - [Quick Links](#quick-links)
-  - [Architecture Overview](#architecture-overview)
+  - [Architecture Overview](#architecture-overview)s
   - [Workflow](#workflow)
   - [Prerequisites](#prerequisites)
   - [Installing Instana MCP server](#installing-instana-mcp-server)
@@ -144,7 +143,7 @@ sequenceDiagram
 
 ## Prerequisites
 
-- `python` - version 3.10 or higher
+- `python` - version 3.11 or higher
 - `pip` - version 21.3 or higher (only required for pypi based installation)
 - `uv` - version 0.11.6 or higher (only required for development installation)
 
