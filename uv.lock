@@ -4,8 +4,8 @@ requires-python = ">=3.11, <3.15"
 resolution-markers = [
     "python_full_version >= '3.14'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "(python_full_version < '3.13' and sys_platform != 'emscripten') or (python_full_version < '3.12' and sys_platform == 'emscripten')",
 ]
 
@@ -952,8 +952,8 @@ name = "httpcore2"
 version = "2.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11", marker = "python_full_version < '3.12' or python_full_version >= '3.14' or sys_platform != 'emscripten'" },
-    { name = "truststore", marker = "python_full_version < '3.12' or python_full_version >= '3.14' or sys_platform != 'emscripten'" },
+    { name = "h11" },
+    { name = "truststore" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c0/61/afa9d6b7452f9eca73f73d45324eb0bb52f098fd5e6049bf6b8263be9b4e/httpcore2-2.16.0.tar.gz", hash = "sha256:c72cd0413563b17e1cd8354677dff887466f8ec2551679759e93126534428643", size = 69886, upload-time = "2026-10-21T07:09:45.31Z" }
 wheels = [
@@ -1015,7 +1015,7 @@ wheels = [
 
 [[package]]
 name = "instana-client"
-version = "1.1.4"
+version = "1.1.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
@@ -1023,9 +1023,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/61/4e/e481bcacaeb78ec4d87b72d79630decc3cf55bebc48383da61ed1660b7e2/instana_client-1.1.4.tar.gz", hash = "sha256:a5afd10cebc4a037ac9bbd25de4cbb3b90efb9ea04202c05ce50a2d80ddfc4b5", size = 694165, upload-time = "2026-10-23T11:17:52.779Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/76/5b/86a4de42d96351f3f02028c3ed73c915514810f6e55e0aa00643322373ef/instana_client-1.1.5.tar.gz", hash = "sha256:f73497596232b4047f89f97e09f5d161737bad634fb5b4b5f01f0a150f1f9d89", size = 677321, upload-time = "2026-11-25T12:38:16.452Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/81/a39972d9eb6850a24efc51ca41feea65768caef26f70caef1051adb5f61e/instana_client-1.1.4-py3-none-any.whl", hash = "sha256:ab6c582800be233ea3d364e54c0ca2d7d54348370a550ecbaf8a89116d45578b", size = 1401788, upload-time = "2026-10-23T11:17:50.895Z" },
+    { url = "https://files.pythonhosted.org/packages/21/a9/60a10f71f490ff6ea49ee5fb61322a30b5fc3876d5b644233d4f55a2d408/instana_client-1.1.5-py3-none-any.whl", hash = "sha256:bca5c97d4d77d1b3a3a1edecf80e35cb3fa18b0e748f1073b1ceeae829dc27aa", size = 1375755, upload-time = "2026-11-25T12:38:13.672Z" },
 ]
 
 [[package]]
@@ -1225,7 +1225,7 @@ wheels = [
 
 [[package]]
 name = "mcp-instana"
-version = "1.0.4"
+version = "1.0.5"
 source = { editable = "." }
 dependencies = [
     { name = "fastmcp" },
@@ -1255,7 +1255,7 @@ dev = [
 requires-dist = [
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7.10.1" },
     { name = "fastmcp", specifier = ">=4.2.0" },
-    { name = "instana-client", specifier = "==1.1.4" },
+    { name = "instana-client", specifier = "==1.1.5" },
     { name = "lazy-imports" },
     { name = "mcp" },
     { name = "pydantic", specifier = "==2.13.4" },
