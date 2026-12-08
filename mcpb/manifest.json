@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "mcp-instana",
   "display_name": "MCP Instana Server",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "MCP Instana Server for Observability",
   "author": {
     "name": "MCP Instana Team",
