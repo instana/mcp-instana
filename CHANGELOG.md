@@ -1,7 +1,7 @@
 # Changelog
 ### Unreleased
 
-### 1.0.4
+### 1.0.5
 - **IMPORTANT:** Minimum Python version is now 3.11. Upgraded FastMCP to >=4.2.0 and added `tzdata` for IANA timezone support. Dependencies updated for vulnerability fixes.
 - **IMPORTANT:** Default Docker port changed from 8080 to 8000; the container healthcheck now honours the `PORT` environment variable.
 - **IMPORTANT:** In HTTP mode, tool calls now fail closed when Instana auth headers are missing and never fall back to STDIO credentials.
