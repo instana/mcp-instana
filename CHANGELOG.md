@@ -1,5 +1,12 @@
 # Changelog
 ### Unreleased
+
+### 1.0.4
+- **IMPORTANT:** Minimum Python version is now 3.11. Upgraded FastMCP to >=4.2.0 and added `tzdata` for IANA timezone support. Dependencies updated for vulnerability fixes.
+- **IMPORTANT:** Default Docker port changed from 8080 to 8000; the container healthcheck now honours the `PORT` environment variable.
+- **IMPORTANT:** In HTTP mode, tool calls now fail closed when Instana auth headers are missing and never fall back to STDIO credentials.
+- **New Feature:** Added `manage_alert_channels`, a smart router for inspecting alert channels (overview and get) with credentials masked.
+- **New Feature:** Added create, update, delete, enable, disable, restore and find_versions operations for website and mobile app alert configurations.
 - **New Feature:** Shared, stateless pagination for list operations (releases, synthetic tests, synthetic alert configs, application alert configs, global application alert configs, application settings, custom dashboards). Paged responses carry a `pagination` envelope (`page`, `page_size`, `total_items`, `total_pages`, `has_more`, `has_previous`, `next_operation`, `previous_operation`). Copy `next_operation` / `previous_operation` (`page_N`) into the next call with the same params; `next` / `previous` / `go_to_page` remain as aliases but need the current page / `target_page` and return an error instead of guessing.
 - **Behaviour:** Paging stays opt-in where it was before: `get_all_releases`, synthetic `get_synthetic_tests`, application settings `get_all` and custom dashboard `get_all` return the same data as before unless `page` / `page_size` (`page_number` for releases) is given. Application and global application alert config `find_active` (first 10) and synthetic alert `find_active` (page size 50) keep their existing default paging.
 - **Behaviour:** Out-of-range pages return an empty list with `has_more=false` everywhere (synthetic alert `find_active` no longer clamps to the last page). Its legacy `total_pages` now reports 1 (not 0) for an empty result, matching the envelope.
