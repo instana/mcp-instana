@@ -38,6 +38,9 @@ Before getting started, ensure you have:
 
 ### Deployment via AWS Marketplace
 
+For detailed instructions on subscribing to and pulling the marketplace container image, see the [AWS Marketplace Guide](../aws-marketplace.md).
+
+Quick steps:
 1. Navigate to the [AWS Marketplace](https://aws.amazon.com/marketplace) and search for **IBM Instana Observability MCP Server**.
 2. Click **Subscribe** (Free listing).
 3. Under the deployment options, choose **Amazon Bedrock AgentCore**.
