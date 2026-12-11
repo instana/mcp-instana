@@ -3,6 +3,7 @@ Unit tests for the MCP Server module
 """
 
 import asyncio
+import contextlib
 import io
 import os
 import sys
@@ -11,6 +12,11 @@ from unittest.mock import MagicMock, patch
 
 # Mock dependencies before importing the module
 sys.modules['dotenv'] = MagicMock()
+
+# Save real fastmcp modules before mocking
+_orig_fastmcp_modules = {
+    k: sys.modules[k] for k in list(sys.modules.keys()) if k == "fastmcp" or k.startswith("fastmcp.")
+}
 
 # Import the real fastmcp middleware module BEFORE replacing sys.modules['fastmcp']
 # so that InstanaToolsFilterMiddleware can be subclassed and tested correctly.
@@ -29,6 +35,8 @@ mock_fastmcp_prompts = MagicMock()
 mock_fastmcp_prompts.base = mock_fastmcp_prompts_base
 mock_fastmcp_mod.prompts = mock_fastmcp_prompts
 sys.modules['fastmcp'] = mock_fastmcp_mod
+sys.modules['fastmcp.server'] = MagicMock()
+sys.modules['fastmcp.server.dependencies'] = MagicMock()
 sys.modules['fastmcp.prompts'] = mock_fastmcp_prompts
 sys.modules['fastmcp.prompts.base'] = mock_fastmcp_prompts_base
 sys.modules['src.prompts.prompt_loader'] = MagicMock()
@@ -63,7 +71,6 @@ sys.modules['instana_client.api.infrastructure_analyze_api'] = MagicMock()
 sys.modules['instana_client.api.application_alert_configuration_api'] = MagicMock()
 sys.modules['instana_client.api.infrastructure_metrics_api'] = MagicMock()
 sys.modules['instana_client.api.application_catalog_api'] = MagicMock()
-sys.modules['instana_client.api.application_topology_api'] = MagicMock()
 sys.modules['instana_client.api.application_analyze_api'] = MagicMock()
 sys.modules['instana_client.configuration'] = MagicMock()
 sys.modules['instana_client.api_client'] = MagicMock()
@@ -71,7 +78,6 @@ sys.modules['instana_client.models'] = MagicMock()
 sys.modules['instana_client.models.get_application_metrics'] = MagicMock()
 sys.modules['instana_client.models.get_application_resources'] = MagicMock()
 sys.modules['instana_client.models.get_application_catalog'] = MagicMock()
-sys.modules['instana_client.models.get_application_topology'] = MagicMock()
 sys.modules['instana_client.models.get_application_analyze'] = MagicMock()
 sys.modules['instana_client.models.get_application_alert_configuration'] = MagicMock()
 sys.modules['instana_client.models.get_infrastructure_resources'] = MagicMock()
@@ -82,8 +88,7 @@ sys.modules['instana_client.models.get_infrastructure_metrics'] = MagicMock()
 sys.modules['instana_client.models.get_events'] = MagicMock()
 # Mock all possible instana_client.models submodules that might be imported
 model_submodules = [
-    'get_application_metrics', 'get_application_resources', 'get_application_catalog',
-    'get_application_topology', 'get_application_analyze', 'get_application_alert_configuration',
+    'get_application_metrics', 'get_application_resources', 'get_application_catalog', 'get_application_analyze', 'get_application_alert_configuration',
     'get_infrastructure_resources', 'get_infrastructure_catalog', 'get_infrastructure_topology',
     'get_infrastructure_analyze', 'get_infrastructure_metrics', 'get_events', 'get_applications',
     'get_available_metrics_query', 'get_available_plugins_query', 'get_infrastructure_query',
@@ -94,8 +99,6 @@ for submod in model_submodules:
     sys.modules[f'instana_client.models.{submod}'] = MagicMock()
 
 # Import the module to test
-import contextlib
-
 from src.core.server import (
     _CATEGORY_TO_TOOLS,
     InstanaToolsFilterMiddleware,
@@ -132,7 +135,7 @@ class TestMCPServer(unittest.TestCase):
     def test_mcp_state_initialization(self):
         state = MCPState()
         for attr in [
-            'smart_router_client', 'smart_router_custom_dashboard_client',
+            'smart_router_application_client', 'smart_router_custom_dashboard_client',
             'smart_router_events_client', 'smart_router_website_client',
             'smart_router_automation_client']:
             self.assertIsNone(getattr(state, attr))
@@ -185,38 +188,6 @@ class TestMCPServer(unittest.TestCase):
         # Verify that logger.error was called but don't actually log anything
         mock_logger.error.assert_called_with("Failed to create events_client: Test error", exc_info=True)
 
-    @patch('src.core.server.FastMCP')
-    @patch('src.core.server.create_clients')
-    def test_create_app(self, mock_create_clients, mock_fast_mcp):
-        mock_server = MagicMock()
-        mock_fast_mcp.return_value = mock_server
-        mock_state = MCPState()
-        mock_state.events_client = MagicMock()
-        mock_state.events_client.get_agent_monitoring_events = MagicMock()
-        mock_create_clients.return_value = mock_state
-        token = "test_token"
-        base_url = "https://test.instana.io"
-        result, tools_registered, port = create_app(token, base_url)
-        mock_fast_mcp.assert_called_once()
-        self.assertEqual(result, mock_server)
-        mock_create_clients.assert_called_with(token, base_url, "all", False)
-
-    @patch('src.core.server.FastMCP')
-    @patch('src.core.server.create_clients')
-    @patch('src.core.server.logger')
-    def test_create_app_error_handling(self, mock_logger, mock_create_clients, mock_fast_mcp):
-        mock_create_clients.side_effect = RuntimeError("Test error")
-        mock_fallback_server = MagicMock()
-        mock_fast_mcp.return_value = mock_fallback_server
-        token = "test_token"
-        base_url = "https://test.instana.io"
-        # The implementation returns a fallback server instead of raising an exception
-        result, tools_registered, port = create_app(token, base_url)
-        self.assertEqual(result, mock_fallback_server)
-        self.assertEqual(tools_registered, 0)
-        # Verify that logger.error was called but don't actually log anything
-        mock_logger.error.assert_called_with("Error creating app", exc_info=True)
-
     def test_get_client_categories_alphabetical_order(self):
         """Test that get_client_categories returns categories in alphabetical order."""
         categories = get_client_categories()
@@ -246,11 +217,13 @@ class TestMCPServer(unittest.TestCase):
         expected_keys = [
             "alert_channels",
             "app",
+            "automation",
             "custom_dashboards",
             "events",
             "infra",
             "maintenance_windows",
             "mobile_app",
+            "releases",
             "slo",
             "synthetic",
             "website",
@@ -264,6 +237,75 @@ class TestMCPServer(unittest.TestCase):
                 sorted(group_names),
                 f"Prompt groups in category '{category}' are not in alphabetical order",
             )
+
+    @patch('src.core.server.FastMCP')
+    @patch('src.core.server.create_clients')
+    def test_create_app(self, mock_create_clients, mock_fast_mcp):
+        mock_server = MagicMock()
+        mock_fast_mcp.return_value = mock_server
+        mock_state = MCPState()
+        mock_state.events_client = MagicMock()
+        mock_state.events_client.get_agent_monitoring_events = MagicMock()
+        mock_create_clients.return_value = mock_state
+        token = "test_token"
+        base_url = "https://test.instana.io"
+        result, tools_registered, port = create_app(token, base_url)
+        mock_fast_mcp.assert_called_once()
+        self.assertEqual(result, mock_server)
+        mock_create_clients.assert_called_with(token, base_url, "all", False)
+
+    @patch('src.core.server.FastMCP')
+    @patch('src.core.server.create_clients')
+    def test_create_app_alphabetical_tool_registration(self, mock_create_clients, mock_fast_mcp):
+        registered_order = []
+        mock_server = MagicMock()
+        def mock_tool(**kwargs):
+            def decorator(fn):
+                registered_order.append(fn.__name__)
+                return fn
+            return decorator
+        mock_server.tool = mock_tool
+        mock_fast_mcp.return_value = mock_server
+
+        mock_state = MCPState()
+        mock_client = MagicMock()
+        for name in ['zebra_tool', 'apple_tool', 'mango_tool']:
+            method = MagicMock()
+            method.__name__ = name
+            method._mcp_title = name.title()
+            method._mcp_annotations = MagicMock()
+            method._mcp_description = f"{name} description"
+            setattr(mock_client, name, method)
+
+        mock_state.smart_router_application_client = mock_client
+        mock_create_clients.return_value = mock_state
+
+        mock_tools = {
+            'zebra_tool': mock_client.zebra_tool,
+            'apple_tool': mock_client.apple_tool,
+            'mango_tool': mock_client.mango_tool,
+        }
+
+        with patch('src.core.server.MCP_TOOLS', mock_tools):
+            server, tools_registered, port = create_app("test_token", "https://test.instana.io")
+            self.assertEqual(tools_registered, 3)
+            self.assertEqual(registered_order, ['apple_tool', 'mango_tool', 'zebra_tool'])
+
+    @patch('src.core.server.FastMCP')
+    @patch('src.core.server.create_clients')
+    @patch('src.core.server.logger')
+    def test_create_app_error_handling(self, mock_logger, mock_create_clients, mock_fast_mcp):
+        mock_create_clients.side_effect = RuntimeError("Test error")
+        mock_fallback_server = MagicMock()
+        mock_fast_mcp.return_value = mock_fallback_server
+        token = "test_token"
+        base_url = "https://test.instana.io"
+        # The implementation returns a fallback server instead of raising an exception
+        result, tools_registered, port = create_app(token, base_url)
+        self.assertEqual(result, mock_fallback_server)
+        self.assertEqual(tools_registered, 0)
+        # Verify that logger.error was called but don't actually log anything
+        mock_logger.error.assert_called_with("Error creating app", exc_info=True)
 
     @patch('src.core.server.get_client_categories')
     def test_get_enabled_client_configs_all(self, mock_get_categories):
@@ -624,7 +666,7 @@ class TestMCPServerAsync(unittest.TestCase):
             async with lifespan(mock_server) as state:
                 mock_logger.error.assert_called_with("Error during lifespan", exc_info=True)
                 self.assertIsInstance(state, MCPState)
-                self.assertIsNone(state.smart_router_client)
+                self.assertIsNone(state.smart_router_application_client)
         asyncio.run(test_lifespan())
 
     def test_execute_tool_success(self):
@@ -638,7 +680,7 @@ class TestMCPServerAsync(unittest.TestCase):
         mock_tool = MagicMock(side_effect=mock_tool_coro)
         mock_client.test_tool = mock_tool
         state = MCPState()
-        state.smart_router_client = mock_client
+        state.smart_router_application_client = mock_client
 
         async def test_execute():
             tool_name = "test_tool"
@@ -663,7 +705,7 @@ class TestMCPServerAsync(unittest.TestCase):
         mock_tool = MagicMock(side_effect=Exception("Test error"))
         mock_client.test_tool = mock_tool
         state = MCPState()
-        state.smart_router_client = mock_client
+        state.smart_router_application_client = mock_client
         async def test_execute():
             tool_name = "test_tool"
             arguments = {}
@@ -690,6 +732,14 @@ class TestMCPServerAsync(unittest.TestCase):
 
         # Restore the original sys.path
         sys.path = original_path
+
+
+def tearDownModule():
+    """Restore real fastmcp modules after test_server module completes."""
+    for k in list(sys.modules.keys()):
+        if k == "fastmcp" or k.startswith("fastmcp."):
+            sys.modules.pop(k, None)
+    sys.modules.update(_orig_fastmcp_modules)
 
 
     @patch('src.core.server.argparse.ArgumentParser')
@@ -1644,7 +1694,7 @@ class TestListToolsGrammar(unittest.TestCase):
         mock_cls = MagicMock()
         mock_cls.__name__ = 'SomeSmartRouterMCPTool'
         mock_get_categories.return_value = {
-            "app": [('smart_router_client', mock_cls)],
+            "app": [('smart_router_application_client', mock_cls)],
         }
 
         with patch('src.core.server.logger.info') as mock_info:

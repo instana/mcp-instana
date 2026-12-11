@@ -102,16 +102,16 @@ from fastmcp.server.middleware.middleware import Middleware, MiddlewareContext
 _CATEGORY_TO_TOOLS: dict[str, frozenset[str]] = {
     "alert_channels":    frozenset({"manage_alert_channels"}),
     "app":               frozenset({"manage_applications"}),
-    "infra":             frozenset({"manage_infrastructure"}),
     "automation":        frozenset({"manage_automation"}),
-    "website":           frozenset({"manage_websites"}),
-    "mobile_app":        frozenset({"manage_mobile_apps"}),
-    "events":            frozenset({"manage_events"}),
     "custom_dashboards": frozenset({"manage_custom_dashboards"}),
+    "events":            frozenset({"manage_events"}),
+    "infra":             frozenset({"manage_infrastructure"}),
+    "maintenance_windows": frozenset({"manage_maintenance_windows"}),
+    "mobile_app":        frozenset({"manage_mobile_apps"}),
+    "releases":          frozenset({"manage_releases"}),
     "slo":               frozenset({"manage_slo"}),
     "synthetic":         frozenset({"manage_synthetics"}),
-    "releases":          frozenset({"manage_releases"}),
-    "maintenance_windows": frozenset({"manage_maintenance_windows"}),
+    "website":           frozenset({"manage_websites"}),
 }
 
 
@@ -264,16 +264,16 @@ class MCPState:
     """State for the MCP server with all tool categories."""
     # Router tools
     smart_router_alert_channels_client: Any = None
-    smart_router_client: Any = None
+    smart_router_application_client: Any = None
+    smart_router_automation_client: Any = None
     smart_router_custom_dashboard_client: Any = None
     smart_router_events_client: Any = None
-    smart_router_website_client: Any = None
+    smart_router_maintenance_window_client: Any = None
     smart_router_mobile_client: Any = None
-    smart_router_automation_client: Any = None
+    smart_router_releases_client: Any = None
     smart_router_slo_client: Any = None
     smart_router_synthetic_client: Any = None
-    smart_router_releases_client: Any = None
-    smart_router_maintenance_window_client: Any = None
+    smart_router_website_client: Any = None
 
     # Infrastructure - Only the new two-pass elicitation tool
     smart_router_infrastructure_client: Any = None
@@ -346,7 +346,7 @@ def create_app(token: str, base_url: str, port: int = int(os.getenv("PORT", "808
         clients_state = create_clients(token, base_url, enabled_categories, is_http_mode)
 
         tools_registered = 0
-        for tool_name, _tool_func in MCP_TOOLS.items():
+        for tool_name, _tool_func in sorted(MCP_TOOLS.items()):
             try:
                 client_attr_names = [field.name for field in fields(MCPState)]
                 for attr_name in client_attr_names:
@@ -473,7 +473,7 @@ def get_client_categories():
             ('smart_router_alert_channels_client', AlertChannelsSmartRouterMCPTool),
         ],
         "app": [
-            ('smart_router_client', ApplicationSmartRouterMCPTool),
+            ('smart_router_application_client', ApplicationSmartRouterMCPTool),
         ],
         "automation": [
             ('smart_router_automation_client', AutomationSmartRouterMCPTool),
@@ -515,6 +515,12 @@ def get_prompt_categories():
             AlertChannelsPrompts,
         )
         from src.prompts.application.application_alerts import ApplicationAlertsPrompts
+        from src.prompts.application.application_analyze import (
+            ApplicationAnalyzePrompts,
+        )
+        from src.prompts.application.application_catalog import (
+            ApplicationCatalogPrompts,
+        )
         from src.prompts.application.application_metrics import (
             ApplicationMetricsPrompts,
         )
@@ -524,15 +530,23 @@ def get_prompt_categories():
         from src.prompts.application.application_settings import (
             ApplicationSettingsPrompts,
         )
-        from src.prompts.application.application_topology import (
-            ApplicationTopologyPrompts,
-        )
+        from src.prompts.automation.action_catalog import ActionCatalogPrompts
+        from src.prompts.automation.action_history import ActionHistoryPrompts
         from src.prompts.events.events_tools import EventsPrompts
         from src.prompts.infrastructure.infrastructure_analyze import (
             InfrastructureAnalyzePrompts,
         )
         from src.prompts.infrastructure.infrastructure_catalog import (
             InfrastructureCatalogPrompts,
+        )
+        from src.prompts.infrastructure.infrastructure_metrics import (
+            InfrastructureMetricsPrompts,
+        )
+        from src.prompts.infrastructure.infrastructure_resources import (
+            InfrastructureResourcesPrompts,
+        )
+        from src.prompts.infrastructure.infrastructure_topology import (
+            InfrastructureTopologyPrompts,
         )
         from src.prompts.maintenance_window.maintenance_window_prompts import (
             MaintenanceWindowPrompts,
@@ -543,6 +557,7 @@ def get_prompt_categories():
         from src.prompts.mobile_app.mobile_app_configuration import (
             MobileAppConfigurationPrompts,
         )
+        from src.prompts.releases.releases_prompts import ReleasesPrompts
         from src.prompts.settings.custom_dashboard import CustomDashboardPrompts
         from src.prompts.slo.slo_prompts import SLOPrompts
         from src.prompts.synthetic.synthetic_catalog import SyntheticCatalogPrompts
@@ -557,28 +572,34 @@ def get_prompt_categories():
         from src.prompts.website.website_configuration import (
             WebsiteConfigurationPrompts,
         )
-        from src.prompts.website.website_metrics import WebsiteMetricsPrompts
     except ImportError as e:
         logger.warning(f"Could not import prompt classes: {e}")
         return {}
 
     # Get prompts from each class (alphabetical by class name)
     alert_channels_prompts = AlertChannelsPrompts.get_prompts()
+    action_catalog_prompts = ActionCatalogPrompts.get_prompts()
+    action_history_prompts = ActionHistoryPrompts.get_prompts()
     app_alerts_prompts = ApplicationAlertsPrompts.get_prompts()
+    app_analyze_prompts = ApplicationAnalyzePrompts.get_prompts()
+    app_catalog_prompts = ApplicationCatalogPrompts.get_prompts()
     app_metrics_prompts = ApplicationMetricsPrompts.get_prompts()
     app_resources_prompts = ApplicationResourcesPrompts.get_prompts()
     app_settings_prompts = ApplicationSettingsPrompts.get_prompts()
-    app_topology_prompts = ApplicationTopologyPrompts.get_prompts()
     custom_dashboard_prompts = CustomDashboardPrompts.get_prompts()
     events_prompts = EventsPrompts.get_prompts()
     infra_analyze_prompts = InfrastructureAnalyzePrompts.get_prompts()
     infra_catalog_prompts = InfrastructureCatalogPrompts.get_prompts()
+    infra_metrics_prompts = InfrastructureMetricsPrompts.get_prompts()
+    infra_resources_prompts = InfrastructureResourcesPrompts.get_prompts()
+    infra_topology_prompts = InfrastructureTopologyPrompts.get_prompts()
     maintenance_window_prompts = MaintenanceWindowPrompts.get_prompts()
     mobile_app_alert_prompts = MobileAppAlertPrompts.get_prompts()
     mobile_app_analyze_prompts = MobileAppAnalyzePrompts.get_prompts()
     mobile_app_catalog_prompts = MobileAppCatalogPrompts.get_prompts()
-    slo_prompts = SLOPrompts.get_prompts()
     mobile_app_configuration_prompts = MobileAppConfigurationPrompts.get_prompts()
+    releases_prompts = ReleasesPrompts.get_prompts()
+    slo_prompts = SLOPrompts.get_prompts()
     synthetic_catalog_prompts: list[Any] = SyntheticCatalogPrompts.get_prompts()
     synthetic_metrics_prompts: list[Any] = SyntheticMetricsPrompts.get_prompts()
     synthetic_settings_prompts: list[Any] = SyntheticSettingsPrompts.get_prompts()
@@ -587,7 +608,6 @@ def get_prompt_categories():
     website_analyze_prompts = WebsiteAnalyzePrompts.get_prompts()
     website_catalog_prompts = WebsiteCatalogPrompts.get_prompts()
     website_configuration_prompts = WebsiteConfigurationPrompts.get_prompts()
-    website_metrics_prompts = WebsiteMetricsPrompts.get_prompts()
 
     return {
         "alert_channels": [
@@ -595,10 +615,15 @@ def get_prompt_categories():
         ],
         "app": [
             ("Application Alerts", app_alerts_prompts),
+            ("Application Analyze", app_analyze_prompts),
+            ("Application Catalog", app_catalog_prompts),
             ("Application Metrics", app_metrics_prompts),
             ("Application Resources", app_resources_prompts),
             ("Application Settings", app_settings_prompts),
-            ("Application Topology", app_topology_prompts),
+        ],
+        "automation": [
+            ("Action Catalog", action_catalog_prompts),
+            ("Action History", action_history_prompts),
         ],
         "custom_dashboards": [
             ("Custom Dashboard", custom_dashboard_prompts),
@@ -609,6 +634,9 @@ def get_prompt_categories():
         "infra": [
             ("Infrastructure Analyze", infra_analyze_prompts),
             ("Infrastructure Catalog", infra_catalog_prompts),
+            ("Infrastructure Metrics", infra_metrics_prompts),
+            ("Infrastructure Resources", infra_resources_prompts),
+            ("Infrastructure Topology", infra_topology_prompts),
         ],
         "maintenance_windows": [
             ("Maintenance Window", maintenance_window_prompts),
@@ -619,7 +647,10 @@ def get_prompt_categories():
             ("Mobile App Catalog", mobile_app_catalog_prompts),
             ("Mobile App Configuration", mobile_app_configuration_prompts),
         ],
-        "slo": [
+        "releases": [
+            ("Releases", releases_prompts),
+        ],
+         "slo": [
             ("SLO", slo_prompts),
         ],
         "synthetic": [
@@ -633,7 +664,6 @@ def get_prompt_categories():
             ("Website Analyze", website_analyze_prompts),
             ("Website Catalog", website_catalog_prompts),
             ("Website Configuration", website_configuration_prompts),
-            ("Website Metrics", website_metrics_prompts),
         ]
     }
 

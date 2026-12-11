@@ -1104,7 +1104,7 @@ class ApplicationSettingsMCPTools(BaseInstanaClient):
             config_object = ServiceConfig(**request_body)
             result = await sdk_call_with_keepalive(
                 call_sdk_fn(
-                    api_client.update_service_config,
+                    api_client.put_service_config,
                     id=id,
                     service_config=config_object
                 ),

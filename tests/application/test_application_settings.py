@@ -659,7 +659,7 @@ class TestApplicationSettingsMCPTools(unittest.TestCase):
         """Test _update_service_config with valid parameters"""
         mock_result = MagicMock()
         mock_result.to_dict.return_value = {"id": "svc1"}
-        mock_settings_api.update_service_config.return_value = mock_result
+        mock_settings_api.put_service_config.return_value = mock_result
 
         payload = {
             "label": "Updated Service", "name": "updated-svc",
@@ -1294,7 +1294,7 @@ class TestApplicationSettingsMCPTools(unittest.TestCase):
         """Test _update_service_config with Python dict string (valid payload)"""
         mock_result = MagicMock()
         mock_result.to_dict.return_value = {"id": "svc1"}
-        mock_settings_api.update_service_config.return_value = mock_result
+        mock_settings_api.put_service_config.return_value = mock_result
 
         payload = "{'label': 'Updated', 'name': 'svc', 'enabled': True, 'matchSpecification': {}}"
         result = asyncio.run(self.client._update_service_config("svc1", payload))
@@ -1303,7 +1303,7 @@ class TestApplicationSettingsMCPTools(unittest.TestCase):
 
     def test_update_service_config_no_to_dict(self):
         """Test _update_service_config when result doesn't have to_dict (valid payload)"""
-        mock_settings_api.update_service_config.return_value = None
+        mock_settings_api.put_service_config.return_value = None
 
         payload = {"label": "Updated", "name": "svc", "enabled": True, "matchSpecification": {}}
         result = asyncio.run(self.client._update_service_config("svc1", payload))
@@ -1312,7 +1312,7 @@ class TestApplicationSettingsMCPTools(unittest.TestCase):
 
     def test_update_service_config_exception(self):
         """Test _update_service_config handles exceptions (valid payload)"""
-        mock_settings_api.update_service_config.side_effect = Exception("API Error")
+        mock_settings_api.put_service_config.side_effect = Exception("API Error")
 
         payload = {"label": "Updated", "name": "svc", "enabled": True, "matchSpecification": {}}
         result = asyncio.run(self.client._update_service_config("svc1", payload))

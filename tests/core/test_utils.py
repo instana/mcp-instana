@@ -949,6 +949,85 @@ class TestVersionImport(unittest.TestCase):
         self.assertIn(current_version, headers["User-Agent"])
         self.assertEqual(headers["User-Agent"], f"MCP-server/{current_version}")
 
+    class TestToolSchemasAndContracts(unittest.TestCase):
+        """Regression tests for FastMCP schema parameter exposure and SDK contract consistency."""
+
+        def test_internal_params_not_in_published_schema(self):
+            """Verify that internal parameters ('ctx', 'api_client') are never exposed in FastMCP tool schemas."""
+            import ast
+            from pathlib import Path
+
+            src_dir = Path("src")
+            tools_checked = 0
+            violations = []
+
+            for py_file in src_dir.rglob("*.py"):
+                with open(py_file) as f:
+                    tree = ast.parse(f.read(), filename=str(py_file))
+                for node in ast.walk(tree):
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        is_tool = any(
+                            (isinstance(d, ast.Call) and getattr(d.func, "id", None) == "register_as_tool")
+                            or (isinstance(d, ast.Name) and d.id == "register_as_tool")
+                            for d in node.decorator_list
+                        )
+                        if is_tool:
+                            tools_checked += 1
+                            for arg in node.args.args:
+                                if arg.arg == "ctx":
+                                    ann = ast.unparse(arg.annotation) if arg.annotation else None
+                                    if not ann or "Context" not in ann:
+                                        violations.append(
+                                            f"{py_file.name}:{node.name} ctx parameter missing Context annotation (found {ann})"
+                                        )
+
+            self.assertGreater(tools_checked, 0, "No registered tools found to check")
+            self.assertFalse(violations, f"Tools leak ctx into published schema: {violations}")
+
+        def test_application_settings_only_calls_real_sdk_methods(self):
+            """Contract test: verify application_settings only calls methods that exist on ApplicationSettingsApi."""
+            import ast
+            import site
+            import sys
+            from pathlib import Path
+
+            def find_sdk_file() -> Path | None:
+                for p in site.getsitepackages():
+                    target = Path(p) / "instana_client" / "api" / "application_settings_api.py"
+                    if target.exists():
+                        return target
+                for p in sys.path:
+                    target = Path(p) / "instana_client" / "api" / "application_settings_api.py"
+                    if target.exists():
+                        return target
+                return None
+
+            sdk_file = find_sdk_file()
+            self.assertIsNotNone(sdk_file, "Could not find instana_client/api/application_settings_api.py")
+            assert sdk_file is not None
+
+            with open(sdk_file) as f:
+                sdk_tree = ast.parse(f.read())
+            sdk_methods = {
+                n.name
+                for n in ast.walk(sdk_tree)
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            }
+
+            app_file = Path("src/application/application_settings.py")
+            self.assertTrue(app_file.exists(), "src/application/application_settings.py not found")
+            with open(app_file) as f:
+                app_tree = ast.parse(f.read())
+
+            called = {
+                n.attr
+                for n in ast.walk(app_tree)
+                if isinstance(n, ast.Attribute)
+                and isinstance(n.value, ast.Name)
+                and n.value.id == "api_client"
+            }
+            missing = {m for m in called if m not in sdk_methods}
+            self.assertFalse(missing, f"Non-existent SDK methods called on ApplicationSettingsApi: {missing}")
 
 class TestMcpTrackingHelpers(unittest.TestCase):
     """Tests for _get_ctx_session_id, _get_ctx_request_id, _get_ctx_client_name,
