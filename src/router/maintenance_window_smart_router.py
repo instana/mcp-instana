@@ -13,7 +13,7 @@ from fastmcp import Context
 from mcp.types import ToolAnnotations
 
 from src.core.timestamp_utils import utc_now_iso
-from src.core.utils import BaseInstanaClient, register_as_tool, with_skill_tracking
+from src.core.utils import BaseInstanaClient, register_as_tool
 
 logger = logging.getLogger(__name__)
 

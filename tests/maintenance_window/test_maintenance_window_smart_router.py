@@ -314,6 +314,23 @@ class TestMaintenanceWindowSmartRouter(unittest.TestCase):
         self.assertEqual(result["resource_type"], "templates")
         self.assertIn("results", result)
 
+    def test_validate_rejects_invalid_template(self):
+        """validate rejects an unknown template, matching create/bulk_create."""
+        result = asyncio.run(self.router.manage_maintenance_windows(resource_type="window", operation="validate", params={"imap_code": "EAL-012471", "start_time": "in 1 hour", "template": "not_a_template"}))
+
+        self.assertTrue(result["elicitation_needed"])
+        self.assertEqual(result["api_error"][0]["field"], "template")
+        self.mock_mw_client.execute_maintenance_operation.assert_not_called()
+
+    def test_validate_accepts_valid_template(self):
+        """validate accepts a valid template and routes to client."""
+        self.mock_mw_client.execute_maintenance_operation = AsyncMock(return_value={"status": "valid"})
+        result = asyncio.run(self.router.manage_maintenance_windows(
+            resource_type="window", operation="validate",
+            params={"imap_code": "EAL-012471", "start_time": "in 1 hour", "template": "deployment"}))
+        self.assertNotIn("elicitation_needed", result)
+        self.mock_mw_client.execute_maintenance_operation.assert_called_once()
+
     # -------------------------------------------------------------------------
     # Recurring window (rrule / until_date)
     # -------------------------------------------------------------------------
