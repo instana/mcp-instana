@@ -1321,8 +1321,8 @@ Examples:
             # Keys look like "erroneousCalls.sum" (optionally ".<granularity>"); value is [[timestamp, value]].
             if not isinstance(metrics, dict):
                 return None
-            series = next((v for k, v in metrics.items() if k.startswith(prefix + ".")), None)
-            if series and isinstance(series[0], list) and len(series[0]) >= 2:
+            series = next((v for k, v in metrics.items() if isinstance(k, str) and k.startswith(prefix + ".")), None)
+            if isinstance(series, list) and len(series) > 0 and isinstance(series[0], list) and len(series[0]) >= 2:
                 return series[0][1]
             return None
 

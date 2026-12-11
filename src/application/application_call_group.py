@@ -401,7 +401,8 @@ class ApplicationCallGroupMCPTools(BaseInstanaClient):
                 )
                 raw_status = getattr(raw, "status", 200)
                 if isinstance(raw_status, int) and raw_status >= 400:
-                    raise RuntimeError(f"HTTP {raw_status}: {raw.data.decode('utf-8', 'replace')[:300]}")
+                    raw_text = raw.data.decode("utf-8", "replace") if isinstance(getattr(raw, "data", None), (bytes, bytearray)) else str(getattr(raw, "data", ""))
+                    raise RuntimeError(f"HTTP {raw_status}: {raw_text[:300]}")
                 result_dict = json.loads(raw.data)
 
                 items = result_dict.get("items") or []
