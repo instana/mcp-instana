@@ -3,6 +3,7 @@ Unit tests for the ApplicationCallGroupMCPTools class
 """
 
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -757,6 +758,131 @@ class TestApplicationCallGroupMCPTools(unittest.TestCase):
 
             # Also verify the method completed successfully
             self.assertIn("items", result)
+
+    def test_query_call_groups_for_error_messages_success(self):
+        """Test query_call_groups with payload used by get_error_messages_by_application_name"""
+        payload = {
+            "tagFilterExpression": {
+                "type": "EXPRESSION",
+                "logicalOperator": "AND",
+                "elements": [
+                    {"type": "TAG_FILTER", "name": "call.inbound_of_application", "operator": "EQUALS",
+                     "entity": "NOT_APPLICABLE", "value": "TestApp"},
+                    {"type": "TAG_FILTER", "name": "call.erroneous", "operator": "EQUALS",
+                     "entity": "NOT_APPLICABLE", "value": True},
+                ],
+            },
+            "metrics": [{"metric": "erroneousCalls", "aggregation": "SUM"}],
+            "includeInternal": True,
+            "includeSynthetic": True,
+            "timeFrame": {"to": 1700000000000, "windowSize": 3600000},
+            "order": {"by": "erroneousCalls", "direction": "DESC"},
+            "group": {"groupbyTag": "endpoint.name", "groupbyTagEntity": "DESTINATION"},
+        }
+
+        mock_raw = MagicMock()
+        mock_raw.status = 200
+        mock_raw.data = json.dumps({
+            "items": [
+                {
+                    "name": "GET /api/users",
+                    "metrics": {
+                        "erroneousCalls.sum": [[1700000000000, 42]]
+                    }
+                },
+                {
+                    "name": "POST /api/checkout",
+                    "metrics": {
+                        "erroneousCalls.sum": [[1700000000000, 15]]
+                    }
+                }
+            ],
+            "totalHits": 2,
+            "canLoadMore": False
+        }).encode("utf-8")
+
+        self.analyze_api.get_call_group_without_preload_content.return_value = mock_raw
+
+        result = asyncio.run(self.client.query_call_groups(
+            payload=payload
+        ))
+
+        self.assertIn("items", result)
+        self.assertEqual(len(result["items"]), 2)
+        self.assertEqual(result["items"][0]["name"], "GET /api/users")
+        self.assertEqual(result["totalHits"], 2)
+        self.assertFalse(result["canLoadMore"])
+
+    def test_query_call_groups_pagination_cursor(self):
+        """Test query_call_groups follows pagination cursor"""
+        payload = {
+            "metrics": [{"metric": "erroneousCalls", "aggregation": "SUM"}],
+            "timeFrame": {"to": 1700000000000, "windowSize": 3600000},
+        }
+
+        page1_raw = MagicMock()
+        page1_raw.status = 200
+        page1_raw.data = json.dumps({
+            "items": [
+                {
+                    "name": "endpoint-1",
+                    "cursor": {"ingestionTime": 1700000000000, "offset": 1}
+                }
+            ],
+            "totalHits": 2,
+            "canLoadMore": True
+        }).encode("utf-8")
+
+        page2_raw = MagicMock()
+        page2_raw.status = 200
+        page2_raw.data = json.dumps({
+            "items": [
+                {
+                    "name": "endpoint-2",
+                    "cursor": {"ingestionTime": 1700000000000, "offset": 2}
+                }
+            ],
+            "totalHits": 2,
+            "canLoadMore": False
+        }).encode("utf-8")
+
+        self.analyze_api.get_call_group_without_preload_content.side_effect = [page1_raw, page2_raw]
+
+        result = asyncio.run(self.client.query_call_groups(
+            payload=payload,
+            max_items=10
+        ))
+
+        self.assertEqual(len(result["items"]), 2)
+        self.assertEqual(result["items"][0]["name"], "endpoint-1")
+        self.assertEqual(result["items"][1]["name"], "endpoint-2")
+        self.assertEqual(self.analyze_api.get_call_group_without_preload_content.call_count, 2)
+
+    def test_query_call_groups_without_api_client(self):
+        """Test underlying query_call_groups returns error when api_client is None"""
+        # Call underlying un-wrapped method without auth decorator
+        result = asyncio.run(ApplicationCallGroupMCPTools.query_call_groups.__wrapped__(
+            self.client,
+            payload={},
+            api_client=None
+        ))
+        self.assertIn("error", result)
+        self.assertIn("api_client is None", result["error"])
+
+    def test_query_call_groups_http_error(self):
+        """Test query_call_groups handles HTTP error status"""
+        mock_raw = MagicMock()
+        mock_raw.status = 500
+        mock_raw.data = b"Internal Server Error"
+
+        self.analyze_api.get_call_group_without_preload_content.return_value = mock_raw
+
+        result = asyncio.run(self.client.query_call_groups(
+            payload={},
+            api_client=self.analyze_api
+        ))
+        self.assertIn("error", result)
+        self.assertIn("HTTP 500", result["error"])
 
 if __name__ == '__main__':
     unittest.main()
