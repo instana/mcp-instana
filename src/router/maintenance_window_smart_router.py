@@ -7,12 +7,13 @@ to the appropriate maintenance window management tools.
 
 import json
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
+from fastmcp import Context
 from mcp.types import ToolAnnotations
 
 from src.core.timestamp_utils import utc_now_iso
-from src.core.utils import BaseInstanaClient, register_as_tool
+from src.core.utils import BaseInstanaClient, register_as_tool, with_skill_tracking
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +172,6 @@ Args:
     tag_name: Tag name for filter expression
     rrule: Recurrence rule (RFC 5545)
     until_date: End date for recurring windows, ISO-8601 "YYYY-MM-DDTHH:mm:ssZ" (UTC)
-    ctx: MCP context (internal)
 
 Time parameters:
     - Relative window (preferred): pass "now", "yesterday", "<N> seconds|minutes|hours|days|weeks ago" or "in <N> seconds|minutes|hours|days|weeks" (for example "now", "in 2 hours") directly — the server resolves these from its own clock.
@@ -238,7 +238,7 @@ Examples:
         resource_type: Optional[str] = "window",
         operation: Optional[str] = "list_scheduled",
         params: Optional[Dict[str, Any]] = None,
-        ctx=None
+        ctx: Optional[Context] = None
     ) -> Dict[str, Any]:
         """Unified Instana maintenance window manager for lifecycle management."""
 
@@ -320,7 +320,7 @@ Examples:
         resource_type: str,
         operation: str,
         params: Dict[str, Any],
-        ctx,
+        ctx: Optional[Context] = None,
         tool_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Route request to appropriate resource handler."""
@@ -386,8 +386,8 @@ Examples:
         operation: str,
         field: str,
         has_identifier: bool,
-        start_time,
-        template,
+        start_time: int | str | None = None,
+        template: Optional[str] = None,
     ) -> list[Dict[str, Any]]:
         errors = []
         if not has_identifier:
@@ -410,24 +410,29 @@ Examples:
                     "or relative 'now' / 'in <N> minutes|hours|days'"
                 )
             })
+        if (err := self._template_error(template)):
+            errors.append(err)
+        return errors
+
+    def _template_error(self, template: Optional[str]) -> Optional[Dict[str, Any]]:
         if template and template not in self.VALID_TEMPLATES:
-            errors.append({
+            return {
                 "field": "template",
                 "issue": f"'{template}' is not a valid template",
-                "expected": self.VALID_TEMPLATES
-            })
-        return errors
+                "expected": self.VALID_TEMPLATES,
+            }
+        return None
 
     def _validate_window_operation(
         self,
         operation: str,
-        window_id,
-        imap_code,
-        application_id,
-        imap_codes,
-        application_ids,
-        start_time,
-        template,
+        window_id: Optional[str] = None,
+        imap_code: Optional[str] = None,
+        application_id: Optional[str] = None,
+        imap_codes: Optional[List[str]] = None,
+        application_ids: Optional[List[str]] = None,
+        start_time: int | str | None = None,
+        template: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         if operation == OP_MODIFY and not window_id:
             return self._window_id_error(
@@ -459,6 +464,14 @@ Examples:
                     "message": f"Missing or invalid parameters for bulk_create: {[e['field'] for e in errors]}"
                 }
 
+        if operation == OP_VALIDATE and (err := self._template_error(template)):
+            return {
+                "elicitation_needed": True,
+                "reason": "missing_required_params",
+                "api_error": [err],
+                "message": f"Missing or invalid parameters for validate: {[err['field']]}",
+            }
+
         if operation == OP_CREATE:
             errors = self._create_window_validation_errors(
                 operation,
@@ -481,7 +494,7 @@ Examples:
         self,
         operation: str,
         params: Dict[str, Any],
-        ctx,
+        ctx: Optional[Context] = None,
         tool_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Handle maintenance window lifecycle operations."""
@@ -566,7 +579,7 @@ Examples:
     async def _handle_templates(
         self,
         operation: str,
-        ctx,
+        ctx: Optional[Context] = None,
         tool_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Handle maintenance window template retrieval."""
@@ -601,7 +614,7 @@ Examples:
             "results": result
         }
 
-    def _parse_json_list(self, value) -> Optional[list]:
+    def _parse_json_list(self, value: Any) -> Optional[list]:
         """
         Parse a JSON array string, comma-separated string, or existing list into a Python list.
 
@@ -627,4 +640,3 @@ Examples:
                 pass
         # Fall back to comma-separated
         return [item.strip() for item in value_str.split(",") if item.strip()]
-

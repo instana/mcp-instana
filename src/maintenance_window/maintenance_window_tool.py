@@ -92,6 +92,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from fastmcp import Context
 from instana_client.api.maintenance_configuration_api import MaintenanceConfigurationApi
 from instana_client.models.maintenance_config_v2 import MaintenanceConfigV2
 
@@ -211,7 +212,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         self,
         operation: str,
         params: Optional[Dict[str, Any]] = None,
-        ctx=None,
+        ctx: Optional[Context] = None,
         resource_type: Optional[str] = None,
         tool_name: Optional[str] = None,
         **kwargs
@@ -236,28 +237,28 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             - get_templates: Retrieve available maintenance window templates
 
         Args:
-            operation: Operation to perform (create, modify, close, list_active, etc.)
-            params: Dictionary containing operation parameters. Supported keys:
-                - application_id: Single application ID (legacy support, treated as IMAP code)
-                - application_ids: Multiple application IDs for bulk operations (legacy support)
-                - imap_code: Single IMAP code (e.g., EAL-012512, ORZ-000012)
-                - imap_codes: Multiple IMAP codes for bulk operations
-                - window_id: Existing maintenance window ID (for modify/close operations)
-                - start_time: Start time in Unix timestamp milliseconds
-                - end_time: End time in Unix timestamp milliseconds
-                - duration_minutes: Duration in minutes
-                - duration_hours: Duration in hours
-                - duration_days: Duration in days
-                - reason: Reason for maintenance window
-                - template: Predefined template name (deployment, database_migration, etc.)
-                - change_request_id: ServiceNow change request ID
-                - affected_services: List of affected service names
-                - notification_channels: List of notification channels (slack, email, etc.)
-                - completion_notes: Notes for window closure
-                - use_tag_filter_expression: Use tag filter expression format (default: False)
-                - tag_name: Tag name for filter expression (default: synthetic.tags)
-                - rrule: Recurrence rule (RFC 5545)
-                - until_date: End date for recurring windows (ISO string)
+            operation: Operation to perform (required; create, modify, close, list_active, etc.)
+            params: Dictionary containing operation parameters (optional). Supported keys:
+                - application_id: Single application ID (required for create/validate unless imap_code is given; legacy support, treated as IMAP code)
+                - application_ids: Multiple application IDs (required for bulk_create unless imap_codes is given; legacy support)
+                - imap_code: Single IMAP code (required for create/validate unless application_id is given, e.g., EAL-012512, ORZ-000012)
+                - imap_codes: Multiple IMAP codes (required for bulk_create unless application_ids is given)
+                - window_id: Existing maintenance window ID (required for modify/close)
+                - start_time: Start time in Unix timestamp milliseconds (required for create/validate/bulk_create)
+                - end_time: End time in Unix timestamp milliseconds (optional)
+                - duration_minutes: Duration in minutes (optional)
+                - duration_hours: Duration in hours (optional)
+                - duration_days: Duration in days (optional)
+                - reason: Reason for maintenance window (optional)
+                - template: Predefined template name, e.g. deployment, database_migration (optional)
+                - change_request_id: ServiceNow change request ID (optional)
+                - affected_services: List of affected service names (optional)
+                - notification_channels: List of notification channels, e.g. slack, email (optional)
+                - completion_notes: Notes for window closure (optional)
+                - use_tag_filter_expression: Use tag filter expression format (optional, default: False)
+                - tag_name: Tag name for filter expression (optional, default: synthetic.tags)
+                - rrule: Recurrence rule, RFC 5545 (optional)
+                - until_date: End date for recurring windows, ISO string (optional)
             ctx: MCP context
             **kwargs: Backward compatibility - accepts individual parameters as keyword arguments
 
@@ -594,7 +595,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         # Extract parameters from params dict
         application_id = params.get("application_id")
         imap_code = params.get("imap_code")
-        window_id = params.get("window_id")
+        window_id: Optional[str] = params.get("window_id")
         start_time = params.get("start_time")
         end_time = params.get("end_time")
         duration_minutes = params.get("duration_minutes")
@@ -647,11 +648,11 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
 
         return {"error": f"Operation '{operation}' not implemented"}
 
-    async def _handle_modify_operation(self, window_id: Optional[str], end_time: Optional[int],
-                                       duration_minutes: Optional[int], duration_hours: Optional[int],
-                                       duration_days: Optional[int], reason: Optional[str],
-                                       rrule: Optional[str], until_date: Optional[str],
-                                       ctx: Optional[Any],
+    async def _handle_modify_operation(self, window_id: Optional[str], end_time: Optional[int] = None,
+                                       duration_minutes: Optional[int] = None, duration_hours: Optional[int] = None,
+                                       duration_days: Optional[int] = None, reason: Optional[str] = None,
+                                       rrule: Optional[str] = None, until_date: Optional[str] = None,
+                                       ctx: Optional[Context] = None,
                                        resource_type: Optional[str] = None,
                                        tool_name: Optional[str] = None) -> Dict[str, Any]:
         """Handle modify operation with duration conversion."""
@@ -698,8 +699,8 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
     async def _create_maintenance_window(
         self,
         params: Dict[str, Any],
-        ctx,
-        api_client=None,
+        ctx: Optional[Context] = None,
+        api_client: Any = None,
         resource_type: Optional[str] = None,
         tool_name: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -713,22 +714,22 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
 
         Args:
             params: Dictionary containing all parameters:
-                - application_id: Application ID (legacy support, will be treated as IMAP code)
-                - imap_code: IMAP code (e.g., EAL-012512, ORZ-000012)
-                - start_time: Start time in Unix timestamp milliseconds
-                - end_time: End time in Unix timestamp milliseconds
-                - duration_minutes: Duration in minutes
-                - duration_hours: Duration in hours
-                - duration_days: Duration in days
-                - reason: Reason for maintenance
-                - template: Template name to apply
-                - change_request_id: ServiceNow change request ID
-                - affected_services: List of affected services
-                - notification_channels: Notification channels
-                - use_tag_filter_expression: Use tag filter expression format
-                - tag_name: Tag name for filter expression (default: synthetic.tags)
-                - rrule: Recurrence rule
-                - until_date: End date for recurrence
+                - application_id: (required unless imap_code is given) Application ID (legacy support, will be treated as IMAP code)
+                - imap_code: (required unless application_id is given) IMAP code (e.g., EAL-012512, ORZ-000012)
+                - start_time: (required) Start time in Unix timestamp milliseconds
+                - end_time: (optional) End time in Unix timestamp milliseconds
+                - duration_minutes: (optional) Duration in minutes
+                - duration_hours: (optional) Duration in hours
+                - duration_days: (optional) Duration in days
+                - reason: (optional) Reason for maintenance
+                - template: (optional) Template name to apply
+                - change_request_id: (optional) ServiceNow change request ID
+                - affected_services: (optional) List of affected services
+                - notification_channels: (optional) Notification channels
+                - use_tag_filter_expression: (optional) Use tag filter expression format (default: False)
+                - tag_name: (optional) Tag name for filter expression (default: synthetic.tags)
+                - rrule: (optional) Recurrence rule
+                - until_date: (optional) End date for recurrence
             ctx: MCP context
             api_client: API client (optional)
 
@@ -1080,10 +1081,19 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         start_time: int,
         duration_amount: int,
         duration_unit: str,
-        rrule: Optional[str],
-        until_date: Optional[str]
+        rrule: Optional[str] = None,
+        until_date: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Build scheduling object for maintenance window."""
+        """
+        Build scheduling object for maintenance window.
+
+        Args:
+            start_time: (required) Start time in Unix timestamp milliseconds
+            duration_amount: (required) Duration amount
+            duration_unit: (required) MINUTES, HOURS or DAYS
+            rrule: (optional) Recurrence rule; makes the window RECURRENT instead of ONE_TIME
+            until_date: (optional) End date for the recurrence
+        """
         scheduling_obj = {
             "start": start_time,
             "duration": {
@@ -1162,10 +1172,24 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         window_name: str,
         target_code: str,
         scheduling_obj: Dict[str, Any],
-        use_tag_filter_expression: bool,
-        tag_name: Optional[str]
+        use_tag_filter_expression: bool = False,
+        tag_name: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Build maintenance window payload for API."""
+        """
+        Build maintenance window payload for API.
+
+        Required fields:
+        - id: added by the caller
+        - name: window_name
+        - query: entity.tag:imap=<target_code> (empty when a tag filter expression is used)
+        - scheduling: scheduling_obj
+
+        Optional fields:
+        - paused: set to False
+        - retriggerOpenAlertsEnabled: set to False
+        - tagFilterExpression: set only when use_tag_filter_expression is True
+        - tagFilterExpressionEnabled: True when use_tag_filter_expression is True, else False
+        """
         if use_tag_filter_expression:
             # Format 2: Tag Filter Expression (for synthetic monitoring)
             return {
@@ -1262,7 +1286,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             }
         return None
 
-    async def _fetch_existing_window(self, window_id: str, api_client, ctx=None,
+    async def _fetch_existing_window(self, window_id: str, api_client: Any, ctx: Optional[Context] = None,
                                      resource_type: Optional[str] = None,
                                      tool_name: Optional[str] = None) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """Fetch existing maintenance window. Returns (window_data, error)."""
@@ -1469,13 +1493,13 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
     async def _modify_maintenance_window(
         self,
         window_id: Optional[str],
-        end_time: Optional[int],
-        duration_minutes: Optional[int],
-        reason: Optional[str],
+        end_time: Optional[int] = None,
+        duration_minutes: Optional[int] = None,
+        reason: Optional[str] = None,
         rrule: Optional[str] = None,
         until_date: Optional[str] = None,
-        ctx=None,
-        api_client=None,
+        ctx: Optional[Context] = None,
+        api_client: Any = None,
         resource_type: Optional[str] = None,
         tool_name: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -1486,12 +1510,12 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         Uses the same payload structure as create operation per Instana API specification.
 
         Args:
-            window_id: Maintenance window ID to modify
-            end_time: New end time in Unix timestamp milliseconds (not used - duration is used instead)
-            duration_minutes: New duration in minutes
-            reason: Reason for modification (used to update window name)
-            rrule: New recurrence rule (e.g., "FREQ=DAILY;INTERVAL=1;UNTIL=YYYYMMDDTHHMMSSZ")
-            until_date: New end date for recurrence in ISO format (e.g., "YYYY-MM-DDTHH:mm:ssZ")
+            window_id: (required) Maintenance window ID to modify
+            end_time: (optional) New end time in Unix timestamp milliseconds (not used - duration is used instead)
+            duration_minutes: (optional) New duration in minutes
+            reason: (optional) Reason for modification (used to update window name)
+            rrule: (optional) New recurrence rule (e.g., "FREQ=DAILY;INTERVAL=1;UNTIL=YYYYMMDDTHHMMSSZ")
+            until_date: (optional) New end date for recurrence in ISO format (e.g., "YYYY-MM-DDTHH:mm:ssZ")
             ctx: MCP context
 
         Returns:
@@ -1502,9 +1526,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
             validation_error = self._validate_modify_window_id(window_id)
             if validation_error:
                 return validation_error
-
-            # Type guard: window_id is guaranteed to be str here (validation would have returned)
-            assert window_id is not None, "window_id validated but is None"
+            assert window_id is not None
 
             # Fetch existing window
             existing_window, fetch_error = await self._fetch_existing_window(window_id, api_client, ctx=ctx, resource_type=resource_type, tool_name=tool_name)
@@ -1580,9 +1602,9 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
     async def _close_maintenance_window(
         self,
         window_id: Optional[str],
-        completion_notes: Optional[str],
-        ctx,
-        api_client=None,
+        completion_notes: Optional[str] = None,
+        ctx: Optional[Context] = None,
+        api_client: Any = None,
         resource_type: Optional[str] = None,
         tool_name: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -1593,8 +1615,8 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         completion notes for audit trail.
 
         Args:
-            window_id: Maintenance window ID to close
-            completion_notes: Notes about window completion
+            window_id: (required) Maintenance window ID to close
+            completion_notes: (optional) Notes about window completion
             ctx: MCP context
 
         Returns:
@@ -1719,9 +1741,9 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
     @with_header_auth(MaintenanceConfigurationApi)
     async def _list_active_windows(
         self,
-        application_id: Optional[str],
-        ctx,
-        api_client=None,
+        application_id: Optional[str] = None,
+        ctx: Optional[Context] = None,
+        api_client: Any = None,
         resource_type: Optional[str] = None,
         tool_name: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -1729,7 +1751,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         List all active maintenance windows.
 
         Args:
-            application_id: Optional filter by application ID
+            application_id: (optional) Filter by application ID
             ctx: MCP context
 
         Returns:
@@ -1802,9 +1824,9 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
     @with_header_auth(MaintenanceConfigurationApi)
     async def _list_scheduled_windows(
         self,
-        application_id: Optional[str],
-        ctx,
-        api_client=None,
+        application_id: Optional[str] = None,
+        ctx: Optional[Context] = None,
+        api_client: Any = None,
         resource_type: Optional[str] = None,
         tool_name: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -1812,7 +1834,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         List all scheduled maintenance windows.
 
         Args:
-            application_id: Optional filter by application ID
+            application_id: (optional) Filter by application ID
             ctx: MCP context
 
         Returns:
@@ -1901,9 +1923,9 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
     @with_header_auth(MaintenanceConfigurationApi)
     async def _list_all_windows(
         self,
-        application_id: Optional[str],
-        ctx,
-        api_client=None,
+        application_id: Optional[str] = None,
+        ctx: Optional[Context] = None,
+        api_client: Any = None,
         resource_type: Optional[str] = None,
         tool_name: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -1911,7 +1933,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         List all maintenance windows (active, scheduled, and expired).
 
         Args:
-            application_id: Optional filter by application ID
+            application_id: (optional) Filter by application ID
             ctx: MCP context
 
         Returns:
@@ -1982,9 +2004,9 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
     @with_header_auth(MaintenanceConfigurationApi)
     async def _list_expired_windows(
         self,
-        application_id: Optional[str],
-        ctx,
-        api_client=None,
+        application_id: Optional[str] = None,
+        ctx: Optional[Context] = None,
+        api_client: Any = None,
         resource_type: Optional[str] = None,
         tool_name: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -1992,7 +2014,7 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         List all expired maintenance windows.
 
         Args:
-            application_id: Optional filter by application ID
+            application_id: (optional) Filter by application ID
             ctx: MCP context
 
         Returns:
@@ -2043,8 +2065,8 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
     async def _bulk_create_windows(
         self,
         params: Dict[str, Any],
-        ctx,
-        api_client=None,
+        ctx: Optional[Context] = None,
+        api_client: Any = None,
         resource_type: Optional[str] = None,
         tool_name: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -2053,17 +2075,17 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
 
         Args:
             params: Dictionary containing parameters:
-                - application_ids: List of application IDs (legacy support)
-                - imap_codes: List of IMAP codes
-                - start_time: Start time for all windows
-                - duration_minutes: Duration in minutes
-                - duration_hours: Duration in hours
-                - duration_days: Duration in days
-                - reason: Reason for maintenance
-                - template: Template to apply
-                - change_request_id: ServiceNow change request ID
-                - use_tag_filter_expression: Use tag filter expression format
-                - tag_name: Tag name for filter expression
+                - application_ids: (required unless imap_codes is given) List of application IDs (legacy support)
+                - imap_codes: (required unless application_ids is given) List of IMAP codes
+                - start_time: (required) Start time for all windows
+                - duration_minutes: (optional) Duration in minutes
+                - duration_hours: (optional) Duration in hours
+                - duration_days: (optional) Duration in days
+                - reason: (optional) Reason for maintenance
+                - template: (optional) Template to apply
+                - change_request_id: (optional) ServiceNow change request ID
+                - use_tag_filter_expression: (optional) Use tag filter expression format
+                - tag_name: (optional) Tag name for filter expression
             ctx: MCP context
 
         Returns:
@@ -2151,9 +2173,9 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         Validate maintenance window parameters without creating.
 
         Args:
-            application_id: Application ID
-            start_time: Start time
-            end_time: Optional end time; when given it must be after start_time
+            application_id: (required) IMAP code or application ID
+            start_time: (required) Start time
+            end_time: (optional) End time; when given it must be after start_time
 
         Returns:
             Dictionary with validation results
@@ -2249,6 +2271,3 @@ class MaintenanceWindowMCPTools(BaseInstanaClient):
         except Exception as e:
             logger.error(f"ServiceNow update failed: {e}", exc_info=True)
             return {"status": "error", "error": str(e)}
-
-
-
