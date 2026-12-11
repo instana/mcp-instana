@@ -38,20 +38,23 @@ def run_all_tests_with_coverage(
 
     # Run coverage in the subprocess so pytest execution is actually measured.
     pytest_targets = [
+        "tests/alert_channel",
         "tests/application",
         "tests/automation",
         "tests/core",
         "tests/custom_dashboard",
         "tests/event",
         "tests/infrastructure",
-        "tests/log",
+        "tests/maintenance_window",
         "tests/mobile_app",
         "tests/prompts",
         "tests/releases",
         "tests/router",
         "tests/slo",
+        "tests/synthetic",
         "tests/website",
     ]
+    pytest_targets = [t for t in pytest_targets if os.path.exists(t)]
 
     coverage_command = [
         sys.executable,
