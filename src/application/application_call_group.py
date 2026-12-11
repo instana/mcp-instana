@@ -4,13 +4,15 @@ Application Call Group MCP Tools Module
 This module provides application call group metrics-specific MCP tools for Instana monitoring.
 """
 
-from src.core.timestamp_utils import utc_now_ms
 import json
 import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
+
 from fastmcp import Context
 from mcp.types import ToolAnnotations
+
+from src.core.timestamp_utils import utc_now_ms
 
 # Import the necessary classes from the SDK
 try:
