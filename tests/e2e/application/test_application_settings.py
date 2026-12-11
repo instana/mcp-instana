@@ -959,20 +959,20 @@ class TestApplicationSettingsServiceE2E:
         model_api = MagicMock()
         model_response = MagicMock()
         model_response.to_dict.return_value = {"id": "svc-1"}
-        model_api.update_service_config.return_value = model_response
+        model_api.put_service_config.return_value = model_response
         assert await client._update_service_config(
             id="svc-1", payload=self._PAYLOAD, api_client=model_api
         ) == {"id": "svc-1"}
 
         empty_api = MagicMock()
-        empty_api.update_service_config.return_value = None
+        empty_api.put_service_config.return_value = None
         result = await client._update_service_config(
             id="svc-1", payload=json.dumps(self._PAYLOAD), api_client=empty_api
         )
         assert result == {"success": True, "message": "Service config 'svc-1' updated"}
 
         literal_api = MagicMock()
-        literal_api.update_service_config.return_value = {"id": "x"}
+        literal_api.put_service_config.return_value = {"id": "x"}
         assert await client._update_service_config(
             id="svc-1", payload=str(self._PAYLOAD), api_client=literal_api
         ) == {"id": "x"}
@@ -981,7 +981,7 @@ class TestApplicationSettingsServiceE2E:
         assert invalid["elicitation_needed"] is True
 
         error_api = MagicMock()
-        error_api.update_service_config.side_effect = Exception("API Error")
+        error_api.put_service_config.side_effect = Exception("API Error")
         assert "Failed to update service config" in (
             await client._update_service_config(id="svc-1", payload=self._PAYLOAD, api_client=error_api)
         )["error"]
