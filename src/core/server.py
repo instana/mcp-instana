@@ -941,8 +941,8 @@ def main():
         try:
             enabled_categories = ",".join(enabled)
             is_http = args.transport == "streamable-http"
-            client_token = INSTANA_API_TOKEN or ""
-            client_base_url = INSTANA_BASE_URL or ""
+            client_token = "" if is_http else INSTANA_API_TOKEN
+            client_base_url = "" if is_http else INSTANA_BASE_URL
             # Ensure create_app is always called, even if credentials are missing
             # This is needed for test_main_function_missing_token
             app, registered_tool_count, port = create_app(
