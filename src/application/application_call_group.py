@@ -4,9 +4,12 @@ Application Call Group MCP Tools Module
 This module provides application call group metrics-specific MCP tools for Instana monitoring.
 """
 
+from src.core.timestamp_utils import utc_now_ms
+import json
 import logging
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
-
+from fastmcp import Context
 from mcp.types import ToolAnnotations
 
 # Import the necessary classes from the SDK
@@ -19,7 +22,6 @@ except ImportError as e:
     logger.error(f"Error importing Instana SDK: {e}", exc_info=True)
     raise
 
-from src.core.timestamp_utils import utc_now_ms
 from src.core.utils import (
     BaseInstanaClient,
     call_sdk_fn,
@@ -66,6 +68,14 @@ class ApplicationCallGroupMCPTools(BaseInstanaClient):
             result = validator_fn(field_val, **kwargs)
             if result:
                 all_errors.extend(result["api_error"])
+        # The call-groups API is cursor-based: there is no page number to map to.
+        page = pagination.get("page") if isinstance(pagination, dict) else None
+        if page is not None and str(page) != "1":
+            all_errors.append(
+                f"pagination.page: {page!r} is not supported because the call-groups API is cursor-based. "
+                "Use pagination.ingestionTime and pagination.offset (from the previous response's last item "
+                "cursor) to fetch later pages."
+            )
         # Cross-field: granularity/windowSize ratio (granularity in seconds for application)
         _gr = StructureValidator.validate_granularity_ratio(metrics, time_frame, granularity_in_ms=False)
         if _gr:
@@ -84,12 +94,55 @@ class ApplicationCallGroupMCPTools(BaseInstanaClient):
         }
 
     @staticmethod
+    def _normalize_group(group: Optional[Dict[str, Any]]) -> Dict[str, str]:
+        """Normalize group keys to lowercase 'groupbyTag' canonical format required by SDK."""
+        if not group:
+            return {"groupbyTag": "service.name", "groupbyTagEntity": "DESTINATION"}
+        normalized: Dict[str, Any] = {}
+        # Tag key
+        if "groupbyTag" in group:
+            normalized["groupbyTag"] = group["groupbyTag"]
+        elif "groupByTag" in group:
+            normalized["groupbyTag"] = group["groupByTag"]
+
+        # Entity key
+        if "groupbyTagEntity" in group:
+            normalized["groupbyTagEntity"] = group["groupbyTagEntity"]
+        elif "groupByTagEntity" in group:
+            normalized["groupbyTagEntity"] = group["groupByTagEntity"]
+        elif "entity" in group:
+            normalized["groupbyTagEntity"] = group["entity"]
+
+        # Second level key
+        if "groupbyTagSecondLevelKey" in group:
+            normalized["groupbyTagSecondLevelKey"] = group["groupbyTagSecondLevelKey"]
+        elif "groupByTagSecondLevelKey" in group:
+            normalized["groupbyTagSecondLevelKey"] = group["groupByTagSecondLevelKey"]
+
+        return normalized
+
+    @staticmethod
+    def _normalize_pagination(pagination: Optional[Dict[str, Any]]) -> Dict[str, int]:
+        """Normalize pagination keys (e.g., pageSize -> retrievalSize)."""
+        if not pagination:
+            return {"retrievalSize": 20}
+        normalized: Dict[str, Any] = {}
+        retrieval_size = pagination.get("retrievalSize") or pagination.get("pageSize") or 20
+        normalized["retrievalSize"] = retrieval_size
+        if "offset" in pagination:
+            normalized["offset"] = pagination["offset"]
+        if "ingestionTime" in pagination:
+            normalized["ingestionTime"] = pagination["ingestionTime"]
+        return normalized
+
+    @staticmethod
     def _apply_call_group_defaults(
         metrics: Optional[List[Dict[str, Any]]],
         time_frame: Optional[Dict[str, int]],
-        group: Optional[Dict[str, str]],
-    ) -> tuple:
-        """Return (metrics, time_frame, group) with defaults applied where None/empty."""
+        group: Optional[Dict[str, Any]],
+        pagination: Optional[Dict[str, Any]] = None,
+    ) -> tuple[List[Dict[str, Any]], Dict[str, int], Dict[str, str], Dict[str, int]]:
+        """Return (metrics, time_frame, group, pagination) with defaults applied where None/empty."""
         if not time_frame:
             time_frame = {
                 "to": utc_now_ms(),
@@ -100,9 +153,9 @@ class ApplicationCallGroupMCPTools(BaseInstanaClient):
                 {"metric": "calls", "aggregation": "SUM"},
                 {"metric": "latency", "aggregation": "MEAN"},
             ]
-        if not group:
-            group = {"groupbyTag": "service.name", "groupbyTagEntity": "DESTINATION"}
-        return metrics, time_frame, group
+        group = ApplicationCallGroupMCPTools._normalize_group(group)
+        pagination = ApplicationCallGroupMCPTools._normalize_pagination(pagination)
+        return metrics, time_frame, group, pagination
 
     @staticmethod
     def _build_call_group_request(
@@ -217,7 +270,6 @@ class ApplicationCallGroupMCPTools(BaseInstanaClient):
         """
         try:
             logger.debug(f"get_grouped_calls_metrics called with metrics={metrics}, group={group}")
-            group = StructureValidator.normalize_group(group)
 
             include_internal = BooleanCoercer.coerce(include_internal) if include_internal is not None else include_internal
             include_synthetic = BooleanCoercer.coerce(include_synthetic) if include_synthetic is not None else include_synthetic
@@ -233,7 +285,9 @@ class ApplicationCallGroupMCPTools(BaseInstanaClient):
             if validation_error:
                 return validation_error
 
-            metrics, time_frame, group = self._apply_call_group_defaults(metrics, time_frame, group)
+            metrics, time_frame, group, pagination = self._apply_call_group_defaults(
+                metrics, time_frame, group, pagination
+            )
 
             request_body = self._build_call_group_request(
                 metrics, time_frame, group, tag_filter_expression, order, pagination,
@@ -271,7 +325,6 @@ class ApplicationCallGroupMCPTools(BaseInstanaClient):
                 resource_type=resource_type, tool_name=tool_name,
             )
 
-
             if is_sdk_timeout(result):  # timeout error dict from sdk_call_with_keepalive
                 return result
 
@@ -291,6 +344,87 @@ class ApplicationCallGroupMCPTools(BaseInstanaClient):
         except Exception as e:
             logger.error(f"Error in get_grouped_calls_metrics: {e}", exc_info=True)
             return {"error": f"Failed to get grouped calls metrics: {e!s}"}
+
+    @with_header_auth(ApplicationAnalyzeApi)
+    async def query_call_groups(
+        self,
+        payload: Dict[str, Any],
+        max_items: int = 1000,
+        ctx: Optional[Context] = None,
+        api_client: Any = None,
+        resource_type: Optional[str] = None,
+        tool_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Query call groups (POST /api/application-monitoring/analyze/call-groups) and return them in memory.
+
+        The payload is sent as-is (camelCase GetCallGroups body). The raw JSON response is
+        parsed directly, and the API cursor (ingestionTime + offset) is followed until
+        canLoadMore is false or max_items is reached.
+
+        Args:
+            payload: GetCallGroups request body. pagination.retrievalSize defaults to 200.
+            max_items: Upper bound on the number of groups collected across pages.
+
+        Returns:
+            {"items": [group dicts], "totalHits": int|None, "canLoadMore": bool (True when
+            truncated at max_items), "adjustedTimeframe": dict|None} or {"error": "..."}.
+        """
+        try:
+            if api_client is None:
+                return {"error": "query_call_groups requires an Instana API client (api_client is None)"}
+
+            max_items = max(1, int(max_items))
+            body = dict(payload)
+            pagination = dict(body.get("pagination") or {})
+            # retrievalSize must be 1..200 (SDK CursorPagination); never exceed what we still need.
+            page_size = min(max(int(pagination.get("retrievalSize") or 200), 1), 200, max_items)
+            pagination["retrievalSize"] = page_size
+            body["pagination"] = pagination
+
+            collected: List[Dict[str, Any]] = []
+            total_hits = None
+            adjusted = None
+            can_load_more = False
+            while len(collected) < max_items:
+                raw = await sdk_call_with_keepalive(
+                    call_sdk_fn(
+                        api_client.get_call_group_without_preload_content,
+                        get_call_groups=GetCallGroups.from_dict(body),
+                    ),
+                    ctx=ctx,
+                    operation_name="get_call_group_without_preload_content",
+                    resource_type=resource_type,
+                    tool_name=tool_name,
+                )
+                raw_status = getattr(raw, "status", 200)
+                if isinstance(raw_status, int) and raw_status >= 400:
+                    raise RuntimeError(f"HTTP {raw_status}: {raw.data.decode('utf-8', 'replace')[:300]}")
+                result_dict = json.loads(raw.data)
+
+                items = result_dict.get("items") or []
+                remaining = max_items - len(collected)
+                collected.extend(items[:remaining])
+                total_hits = result_dict.get("totalHits", total_hits)
+                adjusted = result_dict.get("adjustedTimeframe", adjusted)
+                can_load_more = bool(result_dict.get("canLoadMore")) or len(items) > remaining
+                cursor = items[-1].get("cursor") if items else None
+                if not (can_load_more and cursor and "ingestionTime" in cursor):
+                    break
+                body["pagination"] = {
+                    **pagination,
+                    "ingestionTime": cursor["ingestionTime"],
+                    "offset": cursor.get("offset", 0),
+                }
+            return {
+                "items": collected,
+                "totalHits": total_hits,
+                "canLoadMore": can_load_more,
+                "adjustedTimeframe": adjusted,
+            }
+        except Exception as e:
+            logger.error(f"Error in query_call_groups: {e}", exc_info=True)
+            return {"error": f"Failed to query call groups: {e!s}"}
 
     @staticmethod
     def _extract_metric_entry(metric_key: str, metric_data: Any) -> tuple:

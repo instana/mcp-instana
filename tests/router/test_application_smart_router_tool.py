@@ -886,6 +886,204 @@ class TestApplicationSmartRouterMCPTool(unittest.TestCase):
         ))
         self.assertTrue("error" in result or result.get("elicitation_needed"))
 
+    def test_get_error_messages_by_application_name_success(self):
+        """Test get_error_messages_by_application_name with exact application name match"""
+        async def mock_get_apps_internal(*args, **kwargs):
+            return {
+                "items": [
+                    {"id": "app_12345", "label": "TestApp"}
+                ]
+            }
+
+        async def mock_query_call_groups(*args, **kwargs):
+            return {
+                "items": [
+                    {
+                        "name": "GET /api/checkout",
+                        "metrics": {
+                            "erroneousCalls.sum": [[1700000000000, 25]]
+                        }
+                    },
+                    {
+                        "name": "POST /api/login",
+                        "metrics": {
+                            "erroneousCalls.sum": [[1700000000000, 10]]
+                        }
+                    }
+                ],
+                "totalHits": 2,
+                "canLoadMore": False
+            }
+
+        self.mock_resources._get_applications_internal = mock_get_apps_internal
+        self.mock_call_group.query_call_groups = mock_query_call_groups
+
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="resources",
+            operation="get_error_messages_by_application_name",
+            params={"application_name": "TestApp", "time_range": "last 5 minutes"}
+        ))
+
+        self.assertEqual(result["resource_type"], "resources")
+        self.assertEqual(result["operation"], "get_error_messages_by_application_name")
+        self.assertEqual(result["application_name"], "TestApp")
+        self.assertIn("results", result)
+        self.assertEqual(len(result["results"]["items"]), 2)
+        self.assertEqual(result["results"]["items"][0]["endpoint"], "GET /api/checkout")
+        self.assertEqual(result["results"]["items"][0]["erroneous_calls"], 25)
+        self.assertIn("display_markdown", result)
+        self.assertIn("GET /api/checkout — 25 erroneous calls", result["display_markdown"])
+
+    def test_get_error_messages_by_application_name_by_id(self):
+        """Test get_error_messages_by_application_name with application_id"""
+        async def mock_settings(*args, **kwargs):
+            return {"id": "1234567890123456", "label": "MyResolvedApp"}
+
+        async def mock_query_call_groups(*args, **kwargs):
+            return {
+                "items": [
+                    {
+                        "name": "GET /orders",
+                        "metrics": {"erroneousCalls.sum": [[1700000000000, 5]]}
+                    }
+                ],
+                "totalHits": 1
+            }
+
+        self.mock_settings.execute_settings_operation = mock_settings
+        self.mock_call_group.query_call_groups = mock_query_call_groups
+
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="resources",
+            operation="get_error_messages_by_application_name",
+            params={"application_id": "1234567890123456"}
+        ))
+
+        self.assertEqual(result["operation"], "get_error_messages_by_application_name")
+        self.assertEqual(result["application_name"], "MyResolvedApp")
+        self.assertEqual(len(result["results"]["items"]), 1)
+
+    def test_get_error_messages_by_application_name_missing_params(self):
+        """Test get_error_messages_by_application_name without application_name or application_id"""
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="resources",
+            operation="get_error_messages_by_application_name",
+            params={}
+        ))
+
+        self.assertIn("error", result)
+        self.assertIn("requires 'application_name' or 'application_id'", result["error"])
+
+    def test_get_error_messages_by_application_name_not_found(self):
+        """Test get_error_messages_by_application_name when application is not found"""
+        async def mock_get_apps_internal(*args, **kwargs):
+            return {"items": []}
+
+        self.mock_resources._get_applications_internal = mock_get_apps_internal
+
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="resources",
+            operation="get_error_messages_by_application_name",
+            params={"application_name": "NonExistentApp"}
+        ))
+
+        self.assertIn("error", result)
+        self.assertIn("No application found with name 'NonExistentApp'", result["error"])
+
+    def test_get_error_messages_by_application_name_ambiguous_elicitation(self):
+        """Test get_error_messages_by_application_name when application name is ambiguous"""
+        async def mock_get_apps_internal(*args, **kwargs):
+            # In strict mode, substring matches return candidates
+            return {
+                "items": [
+                    {"id": "app_1", "label": "AppOne"},
+                    {"id": "app_2", "label": "AppTwo"}
+                ]
+            }
+
+        self.mock_resources._get_applications_internal = mock_get_apps_internal
+
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="resources",
+            operation="get_error_messages_by_application_name",
+            params={"application_name": "App"}
+        ))
+
+        self.assertTrue(result.get("elicitation_needed"))
+        self.assertEqual(result.get("reason"), "ambiguous_application_name")
+        self.assertIn("candidates", result)
+        self.assertEqual(len(result["candidates"]), 2)
+
+    def test_get_error_messages_by_application_name_invalid_time_range(self):
+        """Test get_error_messages_by_application_name with invalid time range"""
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="resources",
+            operation="get_error_messages_by_application_name",
+            params={"application_name": "TestApp", "time_range": "invalid_range_123"}
+        ))
+
+        self.assertIn("error", result)
+        self.assertIn("Unsupported time_range", result["error"])
+
+    def test_get_error_messages_by_application_name_invalid_timezone(self):
+        """Test get_error_messages_by_application_name with invalid timezone"""
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="resources",
+            operation="get_error_messages_by_application_name",
+            params={"application_name": "TestApp", "timezone": "Invalid/Timezone"}
+        ))
+
+        self.assertIn("error", result)
+        self.assertIn("Invalid timezone 'Invalid/Timezone'", result["error"])
+
+    def test_get_error_messages_by_application_name_call_groups_error(self):
+        """Test get_error_messages_by_application_name when query_call_groups returns an error"""
+        async def mock_get_apps_internal(*args, **kwargs):
+            return {"items": [{"id": "app_1", "label": "TestApp"}]}
+
+        async def mock_query_call_groups(*args, **kwargs):
+            return {"error": "Failed to retrieve call groups"}
+
+        self.mock_resources._get_applications_internal = mock_get_apps_internal
+        self.mock_call_group.query_call_groups = mock_query_call_groups
+
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="resources",
+            operation="get_error_messages_by_application_name",
+            params={"application_name": "TestApp"}
+        ))
+
+        self.assertIn("error", result)
+        self.assertEqual(result["error"], "Failed to retrieve call groups")
+
+    def test_get_error_messages_by_application_name_page_navigation(self):
+        """Test navigation operation like error_page_2:TestApp|last 5 minutes@1700000000000"""
+        async def mock_get_apps_internal(*args, **kwargs):
+            return {"items": [{"id": "app_1", "label": "TestApp"}]}
+
+        async def mock_query_call_groups(*args, **kwargs):
+            return {
+                "items": [
+                    {"name": f"endpoint-{i}", "metrics": {"erroneousCalls.sum": [[1700000000000, 10 - i]]}}
+                    for i in range(25)
+                ],
+                "totalHits": 25
+            }
+
+        self.mock_resources._get_applications_internal = mock_get_apps_internal
+        self.mock_call_group.query_call_groups = mock_query_call_groups
+
+        result = asyncio.run(self.router.manage_applications(
+            resource_type="resources",
+            operation="error_page_2:TestApp|last 5 minutes@1700000000000",
+            params={"page_size": 10}
+        ))
+
+        self.assertEqual(result["operation"], "get_error_messages_by_application_name")
+        self.assertEqual(result["pagination"]["page"], 2)
+        self.assertEqual(len(result["results"]["items"]), 10)
+        self.assertEqual(result["results"]["items"][0]["endpoint"], "endpoint-10")
+
 
 class TestApplicationCatalogRouterVarFrom(unittest.TestCase):
     """Router-level var_from handling for catalog get_tag_catalog / get_metric_catalog."""

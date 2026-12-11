@@ -324,6 +324,32 @@ class TestApplicationAnalyzeMCPTools(unittest.TestCase):
         self.assertIn("error", result)
         self.assertIn("not supported", result["error"])
 
+    def test_execute_analyze_operation_get_error_messages_by_application_name(self):
+        """Test execute_analyze_operation returns unsupported error for get_error_messages_by_application_name"""
+        configuration_instance = MagicMock()
+        configuration_instance.api_key = {}
+        configuration_instance.api_key_prefix = {}
+        mock_configuration.return_value = configuration_instance
+
+        api_client_instance = MagicMock()
+        mock_api_client.return_value = api_client_instance
+
+        analyze_api_instance = MagicMock()
+        mock_analyze_api.return_value = analyze_api_instance
+
+        client = ApplicationAnalyzeMCPTools(
+            read_token=self.read_token,
+            base_url=self.base_url
+        )
+
+        result = asyncio.run(client.execute_analyze_operation(
+            operation="get_error_messages_by_application_name",
+            params={"application_name": "TestApp"}
+        ))
+
+        self.assertIn("error", result)
+        self.assertIn("not supported", result["error"])
+
     def test_execute_analyze_operation_exception(self):
         """Test execute_analyze_operation with exception"""
         configuration_instance = MagicMock()

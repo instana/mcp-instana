@@ -366,23 +366,54 @@ def _try_http_mode_auth(api_class, tracking: Optional[Dict[str, str]] = None):
         (caller falls back to STDIO).
     """
     try:
-        in_http_context = _is_http_request_context()
         headers = get_http_headers()
 
-        instana_api_token = headers.get("instana-api-token")
-        instana_auth_token = headers.get("instana-auth-token")
-        instana_csrf_token = headers.get("instana-csrf-token")
-        instana_base_url = headers.get("instana-base-url")
-        instana_cookie_name = headers.get("instana-cookie-name")
-        instana_jwt_token = headers.get("instana-jwt-token")
+        instana_api_token = (
+            headers.get("instana-api-token")
+            or headers.get("x-instana-api-token")
+            or headers.get("instana_api_token")
+        )
+        instana_auth_token = (
+            headers.get("instana-auth-token")
+            or headers.get("x-instana-auth-token")
+            or headers.get("instana_auth_token")
+        )
+        instana_csrf_token = (
+            headers.get("instana-csrf-token")
+            or headers.get("x-instana-csrf-token")
+            or headers.get("instana_csrf_token")
+            or headers.get("x-csrf-token")
+        )
+        instana_base_url = (
+            headers.get("instana-base-url")
+            or headers.get("x-instana-base-url")
+            or headers.get("instana_base_url")
+        )
+        instana_cookie_name = (
+            headers.get("instana-cookie-name")
+            or headers.get("x-instana-cookie-name")
+            or headers.get("instana_cookie_name")
+        )
+        instana_jwt_token = (
+            headers.get("instana-jwt-token")
+            or headers.get("x-instana-jwt-token")
+            or headers.get("instana_jwt_token")
+        )
+
+        auth_hdr = headers.get("authorization") or headers.get("Authorization")
+        if auth_hdr and not instana_api_token and not instana_jwt_token:
+            if auth_hdr.startswith("apiToken "):
+                instana_api_token = auth_hdr.split(" ", 1)[1].strip()
+            elif auth_hdr.startswith("Bearer "):
+                instana_jwt_token = auth_hdr.split(" ", 1)[1].strip()
 
         has_any_instana_header = bool(
             instana_api_token or instana_jwt_token or instana_auth_token
             or instana_csrf_token or instana_base_url or instana_cookie_name
         )
 
-        # Not in HTTP request context and no Instana headers provided — signal caller to fall back to STDIO
-        if not in_http_context and not has_any_instana_header:
+        # If no Instana headers provided, signal caller to fall back to STDIO / instance credentials if available
+        if not has_any_instana_header:
             return None
 
         validation_error = _validate_http_auth_headers(
@@ -435,13 +466,21 @@ def _try_http_mode_auth(api_class, tracking: Optional[Dict[str, str]] = None):
 # STDIO mode auth
 # ---------------------------------------------------------------------------
 
+def _get_stdio_credentials(self) -> tuple[str, str]:
+    """Get API token and base URL from self attributes or environment variables."""
+    token = getattr(self, "read_token", None) or os.getenv("INSTANA_API_TOKEN", "")
+    base_url = getattr(self, "base_url", None) or os.getenv("INSTANA_BASE_URL", "")
+    return token, base_url
+
+
 def _validate_stdio_credentials(self):
-    """Validate STDIO mode credentials on a ``BaseInstanaClient`` instance."""
-    if not self.read_token or not self.base_url:
+    """Validate STDIO mode credentials on a ``BaseInstanaClient`` instance or environment."""
+    token, base_url = _get_stdio_credentials(self)
+    if not token or not base_url:
         error_msg = "Authentication failed: Missing credentials "
-        if not self.read_token:
+        if not token:
             error_msg += " - INSTANA_API_TOKEN is missing"
-        if not self.base_url:
+        if not base_url:
             error_msg += " - INSTANA_BASE_URL is missing"
         logger.error(AUTH_FAILED_MSG, error_msg)
         return {"error": error_msg}
@@ -461,9 +500,10 @@ def _find_existing_api_client(self, api_class):
 
 
 def _create_stdio_api_client(self, api_class):
-    """Create a new API client using STDIO credentials from *self*."""
-    logger.debug("Creating new API client with constructor credentials")
-    api_client_instance = _create_api_client_from_config(self.base_url, self.read_token)
+    """Create a new API client using STDIO credentials from *self* or environment."""
+    logger.debug("Creating new API client with constructor / environment credentials")
+    token, base_url = _get_stdio_credentials(self)
+    api_client_instance = _create_api_client_from_config(base_url, token)
     logger.debug("Set User-Agent header: MCP-server/%s", _get_mcp_version())
     return api_class(api_client=api_client_instance)
 
@@ -490,8 +530,9 @@ def _auth_try_http(api_class, tracking: Optional[Dict[str, str]] = None):
 
 def _auth_try_stdio(self, api_class):
     """Attempt STDIO auth and return ``(api_instance, error)``."""
-    logger.debug("Using constructor-based authentication (STDIO mode)")
-    logger.debug("self.base_url: %s", self.base_url)
+    logger.debug("Using constructor-based authentication (STDIO / env fallback)")
+    token, base_url = _get_stdio_credentials(self)
+    logger.debug("Resolved base_url: %s", base_url)
 
     validation_error = _validate_stdio_credentials(self)
     if validation_error:
@@ -563,14 +604,19 @@ async def _auth_wrapper_logic(func, self, args, kwargs, api_class, allow_mock):
         kwargs["api_client"] = api_instance
         return await func(self, *args, **kwargs)
 
-    # If executing in an HTTP request context or server is configured in HTTP mode,
-    # strictly fail closed — never fall back to STDIO credentials.
-    if in_http_context or server_in_http_mode:
+    token, base_url = _get_stdio_credentials(self)
+
+    # If HTTP auth returned an error and server is strictly in HTTP mode without instance/env fallback
+    if error and (server_in_http_mode or not token or not base_url):
+        return error
+
+    # If strictly configured in HTTP mode without fallback credentials, fail closed
+    if server_in_http_mode and (not token or not base_url):
         error_msg = "HTTP mode detected but missing required Instana authentication headers"
         logger.error(AUTH_FAILED_MSG, error_msg)
         return {"error": error_msg}
 
-    # STDIO mode (local process / CLI)
+    # STDIO / environment credentials fallback
     api_instance, error = _auth_try_stdio(self, api_class)
     if error:
         return error
