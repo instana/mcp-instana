@@ -575,7 +575,7 @@ Monitor and analyze events including incidents, issues, changes, and Kubernetes 
 
 | Operation | Description |
 |---|---|
-| `get_events` | Get all events with flexible filters (event types, entity type/name/label, state, problem, severity, RCA, time ranges) |
+| `get_events` | Get all events with flexible filters (event types, entity type/name/label, state, problem, severity, RCA, time ranges) and report the effective UTC bounds for absolute queries |
 | `get_event` | Get Event by ID |
 | `get_events_by_ids` | Get Events by IDs |
 | `get_kubernetes_info_events` | Get Kubernetes Info Events with detailed analysis |

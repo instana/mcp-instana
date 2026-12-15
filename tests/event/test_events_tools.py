@@ -1013,6 +1013,7 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         ))
 
         self.assertIn("events", result)
+        self.assertEqual(result["time_range"], "N/A")
         self.assertEqual(result["total_events"], 2)  # raw API count
         self.assertEqual(result["events_returned"], 1)
 
@@ -1789,6 +1790,33 @@ class TestAgentMonitoringEventsMCPTools(unittest.TestCase):
         self.assertIn("total_events", result)
         self.assertEqual(result["total_events"], 1)
         self.assertEqual(result["events_returned"], 1)
+
+    def test_get_events_reports_absolute_time_range_when_empty(self):
+        sdk_get_events = self.events_api.get_events_without_preload_content
+        sdk_get_events.return_value = make_streaming_response(b"[]")
+        start_ms, end_ms = 1700000000123, 1700003600456
+
+        result = asyncio.run(
+            self.client.get_events(filters={"from_time": start_ms, "to_time": end_ms})
+        )
+
+        self.assertEqual(sdk_get_events.call_args.kwargs["var_from"], start_ms)
+        self.assertEqual(sdk_get_events.call_args.kwargs["to"], end_ms)
+        self.assertEqual(result["events"], [])
+        self.assertEqual(
+            result["time_range"],
+            "2023-11-14T22:13:20.123+00:00 to 2023-11-14T23:13:20.456+00:00",
+        )
+
+    def test_get_events_keeps_unknown_bounds_for_relative_window(self):
+        sdk_get_events = self.events_api.get_events_without_preload_content
+        sdk_get_events.return_value = make_streaming_response(b"[]")
+
+        result = asyncio.run(self.client.get_events(filters={"time_range": "last 1 hour"}))
+
+        self.assertEqual(sdk_get_events.call_args.kwargs["window_size"], 3_600_000)
+        self.assertNotIn("var_from", sdk_get_events.call_args.kwargs)
+        self.assertEqual(result["time_range"], "N/A")
 
     @patch('src.event.events_tools.utc_now_ms', return_value=1700000000000)
     def test_get_events_with_invalid_event_type_filter(self, mock_utc_now_ms):
