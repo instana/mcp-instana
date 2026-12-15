@@ -16,10 +16,14 @@ COPY src ./src
 COPY README.md ./
 
 # Install runtime dependencies
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir . "aiohttp>=3.14.4"
 
 # Stage 2: Runtime stage
 FROM python:3.11-slim AS runtime
+
+# Upgrade base OS packages to patch glibc, openssl, and other base image CVEs
+RUN apt-get update && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
 
 # Set working directory
 WORKDIR /app
@@ -30,6 +34,14 @@ RUN groupadd -r mcpuser && useradd -r -g mcpuser mcpuser
 # Copy only the Python packages from builder (no source code needed)
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
+
+# Remove packaging and build tools from the runtime stage to eliminate
+# CVE-2026-23949 (jaraco.context) and packaging tool vulnerabilities
+RUN rm -rf /usr/local/lib/python3.11/site-packages/pip* \
+           /usr/local/lib/python3.11/site-packages/setuptools* \
+           /usr/local/lib/python3.11/site-packages/wheel* \
+           /usr/local/bin/pip* \
+           /usr/local/bin/wheel*
 
 # Copy only the source code and schema files needed for runtime
 COPY src ./src
