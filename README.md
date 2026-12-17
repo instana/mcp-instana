@@ -518,6 +518,7 @@ uv sync
 | [Copilot CLI](./docs/mcp-clients/copilot-cli.md) | `streamable http`, `stdio` |
 | [Mistral AI](./docs/mcp-clients/mistral-ai.md) | `streamable http` |
 | [Gemini Cli](./docs/mcp-clients/gemini-cli.md) | `streamable http`, `stdio` |
+| [OpenCode](./docs/mcp-clients/opencode.md) | `streamable http`, `stdio` |
 
 ### Connecting to Multiple Instana MCP Servers
 
