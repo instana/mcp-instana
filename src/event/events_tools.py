@@ -10,6 +10,7 @@ import functools
 import json
 import logging
 import re
+from contextlib import suppress
 from typing import Any, Dict, List, Optional, Union
 
 import anyio
@@ -1010,7 +1011,7 @@ class AgentMonitoringEventsMCPTools(BaseInstanaClient):
                 - events: List of optimized event data
                 - events_returned: Number of events returned
                 - total_events: Total number of events matching filters
-                - time_range: Human-readable time range
+                - time_range: UTC bounds sent to the API, or N/A if the bounds are unknown
                 - error: Error message if operation failed
 
         Examples:
@@ -1040,10 +1041,11 @@ class AgentMonitoringEventsMCPTools(BaseInstanaClient):
                 extracted["to_time"]
             )
 
+            api_params = time_params["api_params"]
             response_data = await sdk_call_with_keepalive(
                 call_sdk_fn(
                     api_client.get_events_without_preload_content,
-                    **time_params["api_params"],
+                    **api_params,
                     filter_event_updates=extracted["filter_event_updates"],
                     exclude_triggered_before=extracted["exclude_triggered_before"],
                     event_type_filters=extracted["event_type_filters"] or None,
@@ -1086,11 +1088,22 @@ class AgentMonitoringEventsMCPTools(BaseInstanaClient):
 
             optimized = [self._optimize_event_data(event) for event in matched]
 
+            reported_range = time_params.get("human_readable", "N/A")
+            if API_PARAM_FROM in api_params and API_PARAM_TO in api_params:
+                # A successful event lookup remains usable when its bounds cannot be formatted.
+                with suppress(ValueError):
+                    start = epoch_ms_to_utc(api_params[API_PARAM_FROM])
+                    end = epoch_ms_to_utc(api_params[API_PARAM_TO])
+                    reported_range = (
+                        f"{start.isoformat(timespec='milliseconds')} to "
+                        f"{end.isoformat(timespec='milliseconds')}"
+                    )
+
             return {
                 "events": optimized,
                 "events_returned": len(optimized),
                 "total_events": total_seen,
-                "time_range": time_params.get("human_readable", "N/A"),
+                "time_range": reported_range,
             }
 
         except Exception as e:
