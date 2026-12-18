@@ -40,8 +40,8 @@ class MobileAppCatalogMCPTools(BaseInstanaClient):
         """Initialize the Mobile App Catalog MCP Tools client."""
         super().__init__(read_token=read_token, base_url=base_url)
 
-    @ttl_cached(key_args=("beacon_type", "use_case"))
     @with_header_auth(MobileAppCatalogApi)
+    @ttl_cached(key_args=("beacon_type", "use_case"))
     async def get_mobile_app_tag_catalog(self,
                                          beacon_type: str,
                                          use_case: str,
@@ -98,8 +98,8 @@ class MobileAppCatalogMCPTools(BaseInstanaClient):
             return {"error": f"Failed to get mobile app tag catalog: {e!s}"}
 
 
-    @ttl_cached()
     @with_header_auth(MobileAppCatalogApi)
+    @ttl_cached(key_args=("view",))
     async def get_mobile_app_metric_catalog(
         self,
         ctx=None,

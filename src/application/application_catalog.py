@@ -47,8 +47,8 @@ class ApplicationCatalogMCPTools(BaseInstanaClient):
         """Initialize the Application Catalog MCP tools client."""
         super().__init__(read_token=read_token, base_url=base_url)
 
-    @ttl_cached(key_args=("use_case", "data_source"))
     @with_header_auth(ApplicationCatalogApi)
+    @ttl_cached(key_args=("use_case", "data_source"))
     async def get_application_tag_catalog(self,
                                           use_case: Optional[str] = None,
                                           data_source: Optional[str] = None,
@@ -117,8 +117,8 @@ class ApplicationCatalogMCPTools(BaseInstanaClient):
             return {"error": f"Failed to get application catalog: {e!s}"}
 
 
-    @ttl_cached()
     @with_header_auth(ApplicationCatalogApi)
+    @ttl_cached()
     async def get_application_metric_catalog(self, ctx=None, api_client=None,
                                              resource_type: Optional[str] = None,
                                              tool_name: Optional[str] = None) -> Dict[str, Any]:
@@ -146,7 +146,12 @@ class ApplicationCatalogMCPTools(BaseInstanaClient):
 
             # Ensure we always return a dict
             if isinstance(result_data, list):
-                result_dict = {"metrics": result_data}
+                metrics = [
+                    m.to_dict() if hasattr(m, "to_dict")
+                    else (m.__dict__ if hasattr(m, "__dict__") else m)
+                    for m in result_data
+                ]
+                result_dict = {"metrics": metrics}
             elif isinstance(result_data, dict):
                 result_dict = result_data
             else:
