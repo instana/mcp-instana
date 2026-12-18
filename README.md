@@ -458,7 +458,7 @@ uv run src/core/server.py
 
 The server caches catalog API responses (metrics, tags, and plugins) in-process to eliminate redundant round-trips. Catalog data is stable within a tenant — it only changes when new integrations are deployed — so responses are safe to reuse across the lifetime of a single server process.
 
-**Default TTL: 30 minutes.** Each unique combination of tenant URL, method, and parameters gets its own independent cache slot. Error responses are never cached, so a transient network failure cannot poison the store.
+**Default TTL: 30 minutes.** Each unique combination of tenant URL, method, and parameters gets one cache slot, shared by every credential on that tenant. Error responses are never cached, so a transient network failure cannot poison the store.
 
 For more details, check [here](./docs/CACHING.md)
 

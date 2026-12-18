@@ -43,8 +43,8 @@ class WebsiteCatalogMCPTools(BaseInstanaClient):
         super().__init__(read_token=read_token, base_url=base_url)
 
 
-    @ttl_cached()
     @with_header_auth(WebsiteCatalogApi)
+    @ttl_cached(key_args=("view",))
     async def get_website_catalog_metrics(
         self,
         ctx=None,
@@ -185,8 +185,8 @@ class WebsiteCatalogMCPTools(BaseInstanaClient):
             logger.error(f"[get_website_catalog_tags] Error: {e}", exc_info=True)
             return {"error": f"Failed to get website catalog tags: {e!s}"}
 
-    @ttl_cached(key_args=("beacon_type", "use_case"))
     @with_header_auth(WebsiteCatalogApi)
+    @ttl_cached(key_args=("beacon_type", "use_case"))
     async def get_website_tag_catalog(self,
                                     beacon_type: str,
                                     use_case: str,

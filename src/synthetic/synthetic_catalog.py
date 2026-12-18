@@ -37,8 +37,8 @@ class SyntheticCatalogMCPTools(BaseInstanaClient):
         super().__init__(read_token=read_token, base_url=base_url)
 
 
-    @ttl_cached()
     @with_header_auth(SyntheticCatalogApi)
+    @ttl_cached(key_args=("view",))
     async def get_synthetic_catalog_metrics(
         self,
         ctx=None,
@@ -110,8 +110,8 @@ class SyntheticCatalogMCPTools(BaseInstanaClient):
             logger.error("[get_synthetic_catalog_metrics] Error: %s", e, exc_info=True)
             return {"error": f"Failed to get synthetic catalog metrics: {e!s}"}
 
-    @ttl_cached(key_args=("use_case",))
     @with_header_auth(SyntheticCatalogApi)
+    @ttl_cached(key_args=("use_case",))
     async def get_synthetic_tag_catalog(
         self,
         use_case: str,

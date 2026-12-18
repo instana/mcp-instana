@@ -40,10 +40,10 @@ Two calls to the same operation share a cache entry only if the Instana base URL
 | Setting | Environment variable | HTTP header (streamable HTTP only) | Default |
 |---|---|---|---|
 | Enable or disable caching | `INSTANA_CACHE_ENABLED` | `instana-cache-enabled` | enabled |
-| Time-to-live in seconds | `INSTANA_CACHE_TTL` | `instana-cache-ttl` | `1800` |
+| Time-to-live in seconds | `INSTANA_CACHE_TTL` | | `1800` |
 
 - Caching is **disabled** when the value is `false`, `0`, or `no` (case-insensitive). Any other value, including an empty one, keeps caching **enabled**.
-- The TTL must be an integer number of seconds. An invalid value is logged as a warning and ignored: an invalid `INSTANA_CACHE_TTL` falls back to `1800`, and an invalid `instana-cache-ttl` header falls back to the process-level TTL. Negative values are treated as `0`.
+- The TTL must be an integer number of seconds. An invalid value is logged as a warning and ignored: an invalid `INSTANA_CACHE_TTL` falls back to `1800`. Negative values are treated as `0`.
 - Environment variables set the process-level defaults and are read once at startup.
 - Headers apply per request and take precedence over the process-level defaults.
 - The TTL is applied when an entry is written. Changing the TTL later does not shorten or extend entries that are already cached.
@@ -59,6 +59,24 @@ export INSTANA_CACHE_ENABLED=false
 
 # Override the TTL to 5 minutes (default: 1800)
 export INSTANA_CACHE_TTL=300
+
+# Cap on cached responses (default: 200, must be an integer >= 1)
+export INSTANA_CACHE_MAX_ENTRIES=200
+
+# Per-tenant quota for cached responses (default: 50, integer >= 1)
+export INSTANA_CACHE_MAX_ENTRIES_PER_TENANT=50
+
+# Max authorised credentials tracked per tenant (default: 100, integer >= 1)
+export INSTANA_CACHE_MAX_CREDENTIALS_PER_TENANT=100
+
+# Max distinct tenants tracked in authorised store (default: 1000, integer >= 1)
+export INSTANA_CACHE_MAX_TENANTS=1000
+
+# Seconds between global sweeps of expired items (default: 60, 0 = sweep on every store)
+export INSTANA_CACHE_SWEEP_INTERVAL=60
+
+# Seconds a validated credential may read the cache (default: 300, integer >= 0)
+export INSTANA_CACHE_AUTH_TTL=300
 ```
 
 To set these persistently for a client such as Bob, add them to the `env` block of the server entry in the MCP config file (for example `.bob/mcp.json`). The client restarts the server when the configuration changes.
@@ -86,7 +104,6 @@ The environment variables above still set the server-wide defaults. In addition,
 
 ```text
 instana-cache-enabled: false
-instana-cache-ttl: 300
 ```
 
 ### Setting Cache Headers in the MCP Client Config
@@ -101,8 +118,7 @@ To apply cache settings to every request from a client, add the headers alongsid
       "headers": {
         "instana-base-url": "https://your-instana-instance.example.com",
         "instana-api-token": "YOUR_API_TOKEN",
-        "instana-cache-enabled": "true",
-        "instana-cache-ttl": "1800"
+        "instana-cache-enabled": "true"
       }
     }
   }
@@ -111,7 +127,7 @@ To apply cache settings to every request from a client, add the headers alongsid
 
 ### Disabling Caching for a Client
 
-To bypass the cache for a specific client connection, add `instana-cache-enabled` with the value `false` (leave `instana-cache-ttl` out):
+To bypass the cache for a specific client connection, add `instana-cache-enabled` with the value `false` :
 
 ```json
 {
@@ -138,3 +154,38 @@ ttl_cached MISS key=https://your-instana-instance.instana.io|get_application_tag
 ```
 
 Repeating the same call should log `HIT` until the TTL expires.
+
+## Tenants, credentials and authentication (streamable-http mode)
+
+Catalog responses are identical for every user of a tenant, so one response is stored per tenant (`instana-base-url`) and shared by all of its API tokens (`instana-api-token`). Requests that authenticate with a session or a JWT are never cached: they always call Instana. Access to the shared response is controlled separately:
+
+- `@with_header_auth` runs **before** the cache on every catalog call. A request with missing or malformed credentials is rejected before any cache read.
+- A credential may read cached entries only after Instana has accepted it on a real call. That authorisation lasts **300 seconds** by default and is **not extended by cache hits**, so a revoked or expired credential stops being served after at most that long, then goes back to Instana, which rejects it.
+- The authorisation lifetime is set by the `INSTANA_CACHE_AUTH_TTL` env var (default 300 seconds) and cannot be changed per request. It is independent of the 30-minute catalog TTL.
+- The server never stores raw credentials: they are kept as a keyed hash that is meaningless outside the process.
+- In stdio mode there is a single process-level credential, so no per-credential check applies.
+
+If the caller sends no tenant or no usable credential, the cache is bypassed and the request is rejected by authentication.
+
+**Isolation.** An entry is kept as a JSON string and rebuilt on every hit, so a caller that edits
+a returned list or dict cannot change what the next caller receives. A hit costs about 1 ms for a
+~270 KB catalog. A response that is not JSON-serialisable is returned but not cached.
+
+**Memory bound & Multi-tenant Quotas.** Each cached response is roughly 150-300 KB (the JSON string; a parsed copy would
+take about three times that).
+- **Sweep.** A store runs a global sweep of expired entries and authorisations, but at most once per `INSTANA_CACHE_SWEEP_INTERVAL` seconds. Reads always check expiry themselves, so a skipped sweep never serves stale data. It only frees memory.
+- **Per-Tenant Quota & Cap.** When storing an entry, if the calling tenant has reached `INSTANA_CACHE_MAX_ENTRIES_PER_TENANT` (default: 50), that tenant's oldest entry is evicted first before global eviction occurs. If the cache still exceeds `INSTANA_CACHE_MAX_ENTRIES` (default: 200), entries closest to expiry across all tenants are evicted to make room.
+- **Authorised Store Bounds.** The authorised credentials store is bounded by `INSTANA_CACHE_MAX_CREDENTIALS_PER_TENANT` (default: 100 credentials per tenant) and `INSTANA_CACHE_MAX_TENANTS` (default: 1000 tenants). When either limit is exceeded, the oldest entry is dropped immediately.
+- These are process-level settings, with no per-request header.
+
+## Cache TTLs
+
+| | Default | Env var |
+|---|---|---|
+| **Entry TTL**: how long the shared response stays cached | 1800 s | `INSTANA_CACHE_TTL` |
+| **Auth TTL**: how long a validated credential may read the cache | 300 s | `INSTANA_CACHE_AUTH_TTL` |
+
+- Both TTLs are server configuration only. A request cannot override them, and neither value is clamped.
+- An invalid value falls back to the default, with a warning.
+- Storing a response over a live entry never shortens that entry's expiry. The credential's authorisation is not treated this way: it is always set from the validating call.
+- The auth TTL bounds how long a revoked token can keep reading the cache. Raising `INSTANA_CACHE_AUTH_TTL` lengthens that window.

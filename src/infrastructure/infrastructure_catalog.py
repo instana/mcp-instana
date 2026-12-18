@@ -222,8 +222,8 @@ class InfrastructureCatalogMCPTools(BaseInstanaClient):
             return {"error": f"Unable to parse metrics for plugin {plugin}"}
 
     # @register_as_tool(...)  # Disabled for future reference
-    @ttl_cached(key_args=("plugin", "filter"))
     @with_header_auth(InfrastructureCatalogApi)
+    @ttl_cached(key_args=("plugin", "filter"))
     async def get_infrastructure_catalog_metrics(self,
                                                  plugin: str,
                                                  filter: Optional[str] = None,
@@ -525,8 +525,8 @@ class InfrastructureCatalogMCPTools(BaseInstanaClient):
             return {"error": f"Failed to parse JSON response: {json_err}"}
 
     # @register_as_tool(...)  # Disabled for future reference
-    @ttl_cached(key_args=("plugin",))
     @with_header_auth(InfrastructureCatalogApi)
+    @ttl_cached(key_args=("plugin",))
     async def get_tag_catalog(self, plugin: str, ctx=None, api_client=None,
                               resource_type: Optional[str] = None,
                               tool_name: Optional[str] = None) -> Dict[str, Any]:

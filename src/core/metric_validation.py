@@ -39,8 +39,11 @@ from typing import Any, Dict, List, Optional, Union
 from src.core.catalog_cache import (
     _CACHE_MISS,
     DEFAULT_CATALOG_TTL,
-    _cache_get,
-    _cache_set,
+    cache_identity,
+    cache_key,
+    cache_lookup,
+    cache_store,
+    resolve_auth_ttl,
 )
 from src.core.utils import (
     decode_response,
@@ -218,16 +221,22 @@ async def fetch_metric_catalog_internal(
     if underlying is None:
         return {"error": "Cannot access underlying ApiClient for catalog fetch"}
 
-    # Build a cache key using the API base_url (if available) and the method name.
-    # This mirrors the key scheme used by @ttl_cached on the catalog class methods.
-    base_url = getattr(getattr(underlying, "configuration", None), "host", "")
-    cache_key = f"{base_url}|{fetch_method_name}"
-    cached = _cache_get(cache_key)
-    if cached is not _CACHE_MISS:
-        logger.debug("fetch_metric_catalog_internal cache HIT  key=%s", cache_key)
-        return cached
-
-    logger.debug("fetch_metric_catalog_internal cache MISS key=%s", cache_key)
+    # Use the same tenant/credential identity as @ttl_cached on the catalog class
+    # methods.  The response is shared per tenant, but only a credential that
+    # Instana has accepted (and whose authorisation has not expired) may read it.
+    host = getattr(getattr(underlying, "configuration", None), "host", "") or ""
+    identity = cache_identity(host)
+    use_cache = identity is not None
+    key = cache_key(identity, fetch_method_name) if use_cache else ""
+    if use_cache:
+        # cache_lookup logs the HIT or MISS (with the reason) itself.
+        cached = cache_lookup(identity, key)
+        if cached is not _CACHE_MISS:
+            return cached
+    else:
+        logger.debug(
+            "catalog_cache BYPASS reason=no_tenant_or_credential fn=%s", fetch_method_name
+        )
 
     try:
         catalog_instance = catalog_api_class(api_client=underlying)
@@ -261,9 +270,15 @@ async def fetch_metric_catalog_internal(
 
     result = _validate_raw_and_project(raw_metrics)
 
-    # Cache the projected result (same default TTL as all other catalog decorators).
+    # Cache the projected result (same default TTL as all other catalog decorators)
+    # and authorise the credential that just fetched it.
     # Never cache error dicts so transient failures don't poison the store.
-    if not (isinstance(result, dict) and "error" in result):
-        _cache_set(cache_key, result, ttl=DEFAULT_CATALOG_TTL)
+    if use_cache and not (isinstance(result, dict) and "error" in result):
+        cache_store(identity, key, result, DEFAULT_CATALOG_TTL, resolve_auth_ttl())
+    elif use_cache:
+        logger.debug(
+            "catalog_cache SKIP   key=%s reason=error_result "
+            "(not stored, credential not authorised)", key,
+        )
 
     return result
